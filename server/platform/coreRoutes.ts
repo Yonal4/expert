@@ -396,7 +396,7 @@ router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req
   if(b.title!==undefined&&role!=='operator')patch.title=text(b.title,'Title',1,240);
   if(b.description!==undefined&&role!=='operator')patch.description=text(b.description,'Description',0,4000);
   if(b.priority!==undefined&&role!=='operator')patch.priority=oneOf(b.priority,'Priority',['low','medium','high','critical'] as const);
-  if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign tasks.');patch.assigned_user_id=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');}
+  if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign tasks.');const assigned=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');if(assigned)await requireOrganizationMember(ctx,id,assigned);patch.assigned_user_id=assigned;}
   if(!Object.keys(patch).length)throw new HttpError(400,'Provide task fields to update.');
   if(role==='operator'){
     if(Object.keys(patch).some(key=>key!=='status'))throw new HttpError(403,'Operators can only update task status.');
@@ -599,7 +599,7 @@ router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequir
     rest(table+'?select=*&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&limit=1',ctx),
     rest('industry_ai_runs?select=id,industry,task_type,jurisdiction,source_document_ids,knowledge_source_ids,model_name,contract_version,output,status,human_review_required,actor_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=20',ctx),
     rest('documents?select=id,file_name,media_type,scan_status,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx),
-    rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
+    rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,assigned_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
     rest('human_reviews?select=id,summary,status,requested_at,reviewed_at,evidence&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=requested_at.desc&limit=100',ctx)
   ]);
   res.json({workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,sharedTasks,reviews,module:INDUSTRY_MODULES[industry]});
@@ -714,6 +714,7 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     output,status:output.status,human_review_required:true,actor_user_id:ctx.user.id
   },'return=representation');
   if(!Array.isArray(runRows)||!runRows.length)throw new HttpError(503,'Analysis could not be saved to the organization audit history.');
+  await rest('cases?id=eq.'+caseId+'&organization_id=eq.'+org+'&status=eq.intake',ctx,'PATCH',{status:'in_review'});
   res.status(201).json({run:runRows[0],output,deterministicChecks:checks,evidenceReferences:documents.map(d=>({documentId:d.id,fileName:d.fileName})),
     reviewRequired:true,knowledgeSources:approvedKnowledge.map(k=>({id:k.id,title:k.title,jurisdiction:k.jurisdiction,sourceReference:k.sourceReference})),
     contractValid:result.contractValidation.valid});
