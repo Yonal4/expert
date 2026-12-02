@@ -66,10 +66,10 @@ export function validateIndustryPayload(industry:IndustryId,value:Record<string,
 
 export function enforceIndustryOutputBoundary<T extends Record<string,unknown>>(industry:IndustryId,output:T):T{
  const policy:Record<IndustryId,RegExp>={
-  trade:/\b(submit|file|make|clear)\b.{0,50}\b(customs declaration|customs entry|tariff ruling)\b|\b(authorize|approve)\b.{0,40}\b(sanctions|tariff|customs)\b/i,
-  claims:/\b(approve|approved|reject|rejected|deny|denied|decline|declined|settle|settled)\b.{0,60}\b(claim|coverage|settlement)\b|\b(claim|coverage)\b.{0,60}\b(should be approved|should be rejected|should be denied|must be denied)\b/i,
-  medical:/\b(clinical diagnosis|diagnose|diagnosis of|medical necessity determined|medically necessary|recommend(?:s|ed)? treatment)\b/i,
-  finance:/\b(submit|file|transmit)\b.{0,50}\b(tax return|vat return|tax filing)\b|\b(authorize|approve|execute|initiate)\b.{0,50}\b(payment|transfer|financial transaction)\b/i,
+  trade:/\b(submit|file|make|clear)\b.{0,50}\b(customs declaration|customs entry|tariff ruling)\b|\b(customs declaration|customs entry)\b.{0,50}\b(file|submit|make|clear)\b|\b(authorize|approve)\b.{0,40}\b(sanctions|tariff|customs)\b/i,
+  claims:/\b(approv(?:e|es|ed|ing)|reject(?:s|ed|ing)|den(?:y|ies|ied|ying)|declin(?:e|es|ed|ing)|settle(?:s|d|ing|ment))\b.{0,60}\b(claim|coverage|settlement)\b|\b(claim|coverage)\b.{0,60}\b(should be approved|should be rejected|should be denied|must be denied)\b/i,
+  medical:/\b(clinical diagnosis|diagnos(?:e|es|ed|ing|is)|medical necessity determined|medically necessary|recommend(?:s|ed)? treatment)\b/i,
+  finance:/\b(submit|file|transmit)\b.{0,50}\b(tax return|vat return|tax filing)\b|\b(tax return|vat return|tax filing)\b.{0,50}\b(submit|file|transmit)\b|\b(authorize|approve|execute|initiate)\b.{0,50}\b(payment|transfer|financial transaction)\b/i,
  };
  const blocked=policy[industry],safeNote=industry==='claims'?'Claim outcomes, coverage, liability, and settlement require an authorized claims professional.':
   industry==='medical'?'Clinical diagnosis and medical-necessity decisions are outside this billing workflow; refer clinical questions to a qualified clinician.':
