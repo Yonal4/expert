@@ -540,12 +540,10 @@ router.post('/organizations/:orgId/reviews',authRequired,handle(async(req,res,ct
 router.patch('/organizations/:orgId/reviews/:reviewId',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);const reviewId=uuid(req.params.reviewId,'Review ID');await requireRole(ctx,id,['admin','supervisor']);
   const b=bodyObject(req.body);const status=oneOf(b.status,'Review status',['approved','approved_with_edits','rejected'] as const);
-  const rows=await rest(`human_reviews?id=eq.${reviewId}&organization_id=eq.${id}&status=eq.pending&select=*`,ctx,'PATCH',{
-    status,reviewed_by:ctx.user.id,reviewed_at:new Date().toISOString(),
-    decision_rationale:text(b.decisionRationale,'Decision rationale',1,3000),
-    corrected_resolution:maybeText(b.correctedResolution,'Corrected resolution',3000)??null,
-  },'return=representation');
-  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Pending review not found.');
+  const rationale=text(b.decisionRationale,'Decision rationale',3,3000);
+  const correction=status==='approved_with_edits'?text(b.correctedResolution,'Corrected resolution',1,3000):maybeText(b.correctedResolution,'Corrected resolution',3000)??null;
+  const result=await rpc('decide_human_review',ctx,{target_org_id:id,target_review_id:reviewId,target_status:status,target_rationale:rationale,target_corrected_resolution:correction});
+  res.json({reviewId:uuid(result,'Review ID'),status,caseStatus:status==='approved'?'approved':'in_review'});
 }));
 router.get('/organizations/:orgId/audit-events',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await requireRole(ctx,id,['admin','supervisor']);
