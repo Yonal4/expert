@@ -356,7 +356,7 @@ begin
     raise exception 'organization must retain an active admin' using errcode='23514';
   end if;
   return new;
-end $;
+end $$;
 create trigger membership_keep_admin before update on public.organization_memberships
 for each row execute function public.prevent_last_active_admin();
 
