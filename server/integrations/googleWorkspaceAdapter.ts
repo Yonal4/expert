@@ -42,7 +42,7 @@ export class GoogleWorkspaceAdapter implements ConnectorAdapter {
   const provider=integrationProvider(providerId);if(!provider)throw new Error('Google Workspace provider is not in the integration catalog.');
   this.provider=provider;this.providerConfig=config[providerId];this.allowedScopes=this.providerConfig.scopes;this.requiredScopes=this.providerConfig.scopes;
  }
- isConfigured(){return Boolean(this.environment.GOOGLE_OAUTH_CLIENT_ID?.trim()&&this.environment.GOOGLE_OAUTH_CLIENT_SECRET?.trim());}
+ isConfigured(){return Boolean(this.environment.GOOGLE_OAUTH_CLIENT_ID?.trim()&&this.environment.GOOGLE_OAUTH_CLIENT_SECRET?.trim()&&this.environment.GOOGLE_OAUTH_PRODUCTION_APPROVED==='true');}
  private credentials(){const clientId=this.environment.GOOGLE_OAUTH_CLIENT_ID?.trim(),clientSecret=this.environment.GOOGLE_OAUTH_CLIENT_SECRET?.trim();if(!clientId||!clientSecret)throw new Error('Google Workspace OAuth is not configured on the EXPERTOS server.');return {clientId,clientSecret};}
  buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean}):string{
   const {clientId}=this.credentials(),redirect=new URL(input.redirectUri);if(redirect.protocol!=='https:'&&redirect.hostname!=='localhost')throw new Error('Google OAuth redirect URI must use HTTPS.');
