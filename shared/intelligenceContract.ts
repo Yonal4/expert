@@ -48,6 +48,8 @@ export interface CommonIntelligenceResponse {
   recommended_actions: string[];
   confidence: ContractConfidence;
   human_review_required: boolean;
+  /** Always empty in model output. Decisions live in audited human review records. */
+  human_decisions: string[];
   escalation_reason: string | null;
 }
 
@@ -123,6 +125,9 @@ export function validateCommonIntelligenceContract(
   }
   if (typeof output.human_review_required !== 'boolean') {
     violations.push('human_review_required must be a boolean.');
+  }
+  if (!Array.isArray(output.human_decisions) || output.human_decisions.length > 0) {
+    violations.push('human_decisions must be an empty array; only a human reviewer can record decisions.');
   }
   if (output.status === 'escalated' && (!output.human_review_required || !output.escalation_reason)) {
     violations.push('Escalated status requires human_review_required=true and a non-null escalation_reason.');
