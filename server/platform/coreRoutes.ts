@@ -418,7 +418,7 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
 router.delete('/organizations/:orgId/integrations/:providerId',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req);await requireRole(ctx,org,['admin']);const providerId=text(req.params.providerId,'Provider ID',2,80);
  const provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');
- const rows=await rest('integration_connections?select=id,status&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
+ const rows=await rest('integration_connections?select=id,status,external_account_ref&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
  if(!Array.isArray(rows)||!rows.length){res.json({disconnected:false,status:'not_connected'});return;}
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Remote revocation is unavailable until this provider adapter is enabled. No connection state was changed.');
  const connection=rows[0] as JsonObject,credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
@@ -427,6 +427,14 @@ router.delete('/organizations/:orgId/integrations/:providerId',authRequired,hand
  const access=record.encrypted_access_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_access_token)),key):'';
  const refresh=record.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_refresh_token)),key):undefined;
  await adapter.revoke({accessToken:access,refreshToken:refresh,scopes:[]});
+ const googleProviderIds=['gmail','google-drive','google-calendar'];
+ if(googleProviderIds.includes(providerId)){
+  const accountRef=String(connection.external_account_ref??'').trim().toLowerCase();
+  const related=accountRef?await rest('integration_connections?select=provider_id,external_account_ref&organization_id=eq.'+org+'&provider_id=in.('+googleProviderIds.join(',')+')&status=in.(connected,degraded,reauthorization_required)',ctx):[];
+  const affected=Array.isArray(related)?(related as JsonObject[]).filter(row=>String(row.external_account_ref??'').trim().toLowerCase()===accountRef).map(row=>String(row.provider_id)):[];if(!affected.includes(providerId))affected.push(providerId);
+  for(const affectedProvider of affected){const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:affectedProvider});if(disconnected!==true)throw new HttpError(409,'Google access was revoked, but local connection cleanup was not confirmed for every Google service.');}
+  res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true,affectedProviders:affected});return;
+ }
  const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId});
  if(disconnected!==true)throw new HttpError(409,'Provider access was revoked, but local connection cleanup was not confirmed.');
  res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true});
