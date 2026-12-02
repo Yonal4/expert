@@ -653,7 +653,8 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   if(!result.contractValidation.valid)throw new HttpError(502,'AI output did not meet the required response contract.');
   const runRows=await rest('industry_ai_runs?select=id,created_at,status',ctx,'POST',{
     organization_id:org,case_id:caseId,industry,task_type:taskType,jurisdiction,source_document_ids:documents.map(d=>d.id),
-    knowledge_source_ids:approvedKnowledge.map(k=>k.id),model_name:result.modelUsed,contract_version:'shared-intelligence-v1',
+    knowledge_source_ids:approvedKnowledge.map(k=>k.id),provider_name:result.provider,model_name:result.modelUsed,contract_version:'shared-intelligence-v1',
+    input_tokens:result.usage.inputTokens,output_tokens:result.usage.outputTokens,total_tokens:result.usage.totalTokens,latency_ms:result.latencyMs,
     output,status:output.status,human_review_required:true,actor_user_id:ctx.user.id
   },'return=representation');
   if(!Array.isArray(runRows)||!runRows.length)throw new HttpError(503,'Analysis could not be saved to the organization audit history.');
