@@ -309,7 +309,7 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  const providerId=text(req.params.providerId,'Provider ID',2,80),provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');
  const parsed=IntegrationConnectRequestSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Provide a valid access reason and requested scopes.');
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'This provider is listed, but its provider adapter is not installed.');
- if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,providerId==='shopify'?'Shopify OAuth is not configured on the EXPERTOS server (SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET are required).':'This provider needs server OAuth credentials before it can be connected.');
+ if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,providerId==='shopify'?'Shopify setup is incomplete. Configure SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET, INTEGRATIONS_OAUTH_REDIRECT_URI, EXPERTOS_APP_URL, INTEGRATION_OAUTH_STATE_SECRET, and INTEGRATION_CREDENTIALS_KEY on the server.':'This provider needs server OAuth credentials before it can be connected.');
  let providerData:Record<string,string>={};try{providerData=adapter.validateConnectionInput?.(parsed.data)??{};}catch(error){throw new HttpError(400,error instanceof Error?error.message:'Provider connection details are invalid.');}
  const redirectUri=integrationOAuthRedirectUri(providerId),stateSecret=env('INTEGRATION_OAUTH_STATE_SECRET');
  const scopes=parsed.data.scopes.length?parsed.data.scopes:[...adapter.requiredScopes];
