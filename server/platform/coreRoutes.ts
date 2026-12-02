@@ -1,5 +1,9 @@
 import crypto from 'node:crypto';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import { INDUSTRY_MODULES, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../../shared/industryDomains';
+import type { IndustryId } from '../../shared/types';
+import { fromContractIndustry, toContractIndustry } from '../../shared/intelligenceContract';
+import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 
 type JsonObject = Record<string, unknown>;
 type PlatformUser = { id: string; email: string; fullName: string; title: string; createdAt: string };
@@ -496,6 +500,141 @@ router.patch('/organizations/:orgId/notifications/:notificationId',authRequired,
   const rows=await rest(`notifications?id=eq.${notificationId}&organization_id=eq.${id}&user_id=eq.${ctx.user.id}&select=id,read_at`,ctx,'PATCH',{read_at:read?new Date().toISOString():null},'return=representation');
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Notification not found.');
   res.json({notification:rows[0]});
+}));
+
+
+const industryTables: Record<IndustryId,string> = {
+  trade:'trade_shipments', claims:'insurance_claim_workflows', medical:'medical_billing_workflows', finance:'finance_workpapers'
+};
+function healthcarePrivacyVerified(org:string):boolean {
+  return (process.env.HEALTHCARE_PRIVACY_VERIFIED_ORG_IDS??'').split(',').map(x=>x.trim()).filter(Boolean).includes(org);
+}
+function domainFieldMap(industry:IndustryId):Record<string,string> {
+  if(industry==='trade')return {workflowStage:'workflow_stage',shipmentReference:'shipment_reference',purchaseOrderNumber:'purchase_order_number',
+    invoiceNumber:'invoice_number',incoterms:'incoterms',currency:'currency',requiredDocuments:'required_documents',
+    documentChecklist:'document_checklist',exceptions:'exceptions',notes:'notes'};
+  if(industry==='claims')return {workflowStage:'workflow_stage',claimNumber:'claim_number',policyReference:'policy_reference',
+    reportedLossDate:'reported_loss_date',reportedAmount:'reported_amount',currency:'currency',claimSummary:'claim_summary',
+    missingEvidence:'missing_evidence',policyReferences:'policy_references'};
+  if(industry==='medical')return {workflowStage:'workflow_stage',patientReferenceToken:'patient_reference_token',
+    servicePeriodStart:'service_period_start',servicePeriodEnd:'service_period_end',payerName:'payer_name',
+    claimControlNumber:'claim_control_number',billedAmount:'billed_amount',paidAmount:'paid_amount',currency:'currency',
+    denialCodes:'denial_codes',missingBillingEvidence:'missing_billing_evidence',codingSuggestions:'coding_suggestions'};
+  return {workflowStage:'workflow_stage',taxPeriod:'tax_period',baseCurrency:'base_currency',invoiceCount:'invoice_count',
+    receiptCount:'receipt_count',transactionCategories:'transaction_categories',reconciliationStatus:'reconciliation_status',
+    taxResearchSources:'tax_research_sources',reportSummary:'report_summary'};
+}
+async function industryCase(ctx:PlatformContext,org:string,caseId:string,industry:IndustryId):Promise<JsonObject>{
+  const rows=await rest('cases?select=id,industry,status,title,jurisdiction,organization_id&organization_id=eq.'+org+'&id=eq.'+caseId+'&limit=1',ctx);
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Case not found.');
+  const row=rows[0] as JsonObject;if(row.industry!==industry)throw new HttpError(400,'Case industry does not match this workspace.');
+  const o=await organization(ctx,org);if(!(o.enabled_industries as string[]).includes(industry))throw new HttpError(403,'This industry workspace is not enabled.');
+  if(industry==='medical'&&!healthcarePrivacyVerified(org))throw new HttpError(403,'Medical billing is blocked until verified healthcare privacy controls are configured for this organization.');
+  return row;
+}
+router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
+  const caseId=uuid(req.params.caseId,'Case ID');await loadMembership(ctx,org);await industryCase(ctx,org,caseId,industry);
+  const table=industryTables[industry];
+  const [workflow,runs,documents]=await Promise.all([
+    rest(table+'?select=*&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&limit=1',ctx),
+    rest('industry_ai_runs?select=id,industry,task_type,jurisdiction,source_document_ids,knowledge_source_ids,model_name,contract_version,output,status,human_review_required,actor_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=20',ctx),
+    rest('documents?select=id,file_name,media_type,scan_status,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx)
+  ]);
+  res.json({workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,module:INDUSTRY_MODULES[industry]});
+}));
+router.put('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
+  const caseId=uuid(req.params.caseId,'Case ID');await requireRole(ctx,org,['admin','supervisor','specialist']);await industryCase(ctx,org,caseId,industry);
+  const b=bodyObject(req.body),errors=validateIndustryPayload(industry,b);
+  if(errors.length)throw new HttpError(400,errors.join(' '));
+  const map=domainFieldMap(industry),row:JsonObject={organization_id:org,case_id:caseId,jurisdiction:text(b.jurisdiction,'Jurisdiction',2,120),updated_by:ctx.user.id};
+  for(const [key,column] of Object.entries(map))if(b[key]!==undefined)row[column]=b[key];
+  const rows=await rest(industryTables[industry]+'?on_conflict=organization_id,case_id&select=*',ctx,'POST',row,'resolution=merge-duplicates,return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(503,'The industry workflow could not be saved.');
+  res.json({workflow:rows[0]});
+}));
+router.get('/organizations/:orgId/industries/:industry/knowledge',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
+  await loadMembership(ctx,org);const jurisdiction=text(req.query.jurisdiction,'Jurisdiction',2,120);
+  const query=new URLSearchParams({select:'id,industry,jurisdiction,title,source_reference,version,status,approved_by,approved_at,created_at',
+    organization_id:'eq.'+org,industry:'eq.'+industry,jurisdiction:'eq.'+jurisdiction,order:'updated_at.desc',limit:'100'});
+  const rows=await rest('approved_knowledge_sources?'+query.toString(),ctx);
+  res.json({sources:rows});
+}));
+router.post('/organizations/:orgId/industries/:industry/knowledge',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
+  await requireRole(ctx,org,['admin','supervisor']);const b=bodyObject(req.body);
+  const jurisdiction=text(b.jurisdiction,'Jurisdiction',2,120);
+  const rows=await rest('approved_knowledge_sources?select=id,industry,jurisdiction,title,source_reference,version,status,created_at',ctx,'POST',{
+    organization_id:org,industry,jurisdiction,title:text(b.title,'Source title',2,200),source_reference:text(b.sourceReference,'Source reference',2,500),
+    content:text(b.content,'Approved knowledge content',1,30000),created_by:ctx.user.id,status:'pending',version:1
+  },'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(503,'Knowledge source could not be saved.');
+  res.status(201).json({source:rows[0]});
+}));
+router.patch('/organizations/:orgId/industries/:industry/knowledge/:sourceId',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
+  await requireRole(ctx,org,['admin','supervisor']);const sourceId=uuid(req.params.sourceId,'Knowledge source ID');
+  const b=bodyObject(req.body),status=oneOf(b.status,'Knowledge status',['approved','retired'] as const);
+  const patch:JsonObject={status,approved_by:status==='approved'?ctx.user.id:null,approved_at:status==='approved'?new Date().toISOString():null};
+  const rows=await rest('approved_knowledge_sources?id=eq.'+sourceId+'&organization_id=eq.'+org+'&industry=eq.'+industry+'&select=id,status,approved_by,approved_at',ctx,'PATCH',patch,'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Knowledge source not found.');
+  res.json({source:rows[0]});
+}));
+router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
+  const caseId=uuid(req.params.caseId,'Case ID');await requireRole(ctx,org,['admin','supervisor','specialist']);
+  const caseRecord=await industryCase(ctx,org,caseId,industry),b=bodyObject(req.body);
+  const jurisdiction=text(b.jurisdiction,'Jurisdiction',2,120);
+  const taskType=oneOf(b.taskType,'Workflow',INDUSTRY_MODULES[industry].workflowTypes);
+  if(!Array.isArray(b.documents)||b.documents.length<1||b.documents.length>12)throw new HttpError(400,'Attach one to twelve clean source documents to analyze.');
+  let total=0;
+  const documents: Array<{id:string;fileName:string;classification:string;contentText:string;extractedFactsSummary?:string}>=[];
+  const ruleDocs:IndustrySourceDocument[]=[];
+  for(const item of b.documents){
+    const d=bodyObject(item),documentId=uuid(d.documentId,'Document ID');
+    const contentText=text(d.contentText,'Source text',1,20000);total+=contentText.length;
+    if(total>50000)throw new HttpError(413,'Combined source text exceeds the analysis limit.');
+    const classification=oneOf(d.classification,'Document type',INDUSTRY_MODULES[industry].documentTypes);
+    const rows=await rest('documents?select=id,file_name,scan_status&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
+    if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Source document is not attached to this case.');
+    const source=rows[0] as JsonObject;if(source.scan_status!=='clean')throw new HttpError(423,'Every analysis source must have a successful security scan.');
+    const fileName=String(source.file_name);
+    documents.push({id:documentId,fileName,classification,contentText});
+    const submittedFacts=Array.isArray(d.facts)?d.facts.slice(0,50):[];
+    const facts=submittedFacts.map(f=>{
+      const fact=bodyObject(f),evidenceText=text(fact.evidenceText,'Fact evidence',1,500);
+      if(!contentText.toLowerCase().includes(evidenceText.toLowerCase()))throw new HttpError(400,'A fact evidence excerpt must occur in its supplied source text.');
+      return {fieldName:text(fact.fieldName,'Fact field',1,120),value:text(fact.value,'Fact value',1,500),sourceDocumentId:documentId,sourceDocument:fileName,
+        pageOrSection:text(fact.pageOrSection,'Page or section',1,120),evidenceText};
+    });
+    ruleDocs.push({id:documentId,fileName,classification,scanStatus:'clean',facts});
+  }
+  const knowledgeRows=jurisdiction.toUpperCase()==='UNSPECIFIED'?[]:await rest(
+    'approved_knowledge_sources?select=id,title,jurisdiction,source_reference,content&organization_id=eq.'+org+'&industry=eq.'+industry+'&jurisdiction=eq.'+encodeURIComponent(jurisdiction)+'&status=eq.approved&limit=50',ctx);
+  const approvedKnowledge=Array.isArray(knowledgeRows)?knowledgeRows.map(value=>{
+    const row=value as JsonObject;return{id:String(row.id),title:String(row.title),jurisdiction:String(row.jurisdiction),sourceReference:String(row.source_reference),content:String(row.content)};
+  }):[];
+  const checks=runIndustryRules(industry,ruleDocs);
+  const result=await runSharedIntelligencePipeline({
+    industry:toContractIndustry(industry),taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,
+    userPrompt:text(b.userPrompt??'Review this case using the selected workflow.', 'Workflow instructions',1,3000),
+    documents,approvedKnowledge,
+    deterministicValidations:checks.map(x=>({ruleId:x.ruleId,ruleTitle:x.title,severity:x.severity,message:x.message}))
+  });
+  const output={...result.output,human_review_required:true,
+    escalation_reason:result.output.escalation_reason??'Industry AI suggestions require review by an authorized employee.'};
+  if(!result.contractValidation.valid)throw new HttpError(502,'AI output did not meet the required response contract.');
+  const runRows=await rest('industry_ai_runs?select=id,created_at,status',ctx,'POST',{
+    organization_id:org,case_id:caseId,industry,task_type:taskType,jurisdiction,source_document_ids:documents.map(d=>d.id),
+    knowledge_source_ids:approvedKnowledge.map(k=>k.id),model_name:result.modelUsed,contract_version:'shared-intelligence-v1',
+    output,status:output.status,human_review_required:true,actor_user_id:ctx.user.id
+  },'return=representation');
+  if(!Array.isArray(runRows)||!runRows.length)throw new HttpError(503,'Analysis could not be saved to the organization audit history.');
+  res.status(201).json({run:runRows[0],output,deterministicChecks:checks,evidenceReferences:documents.map(d=>({documentId:d.id,fileName:d.fileName})),
+    reviewRequired:true,knowledgeSources:approvedKnowledge.map(k=>({id:k.id,title:k.title,jurisdiction:k.jurisdiction,sourceReference:k.sourceReference})),
+    contractValid:result.contractValidation.valid});
 }));
 
 export const platformRouter = router;
