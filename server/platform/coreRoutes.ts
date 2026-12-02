@@ -781,7 +781,7 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
     for(const d of docInputs){
       const id=String(d.id),source=sourceMap.get(id);
       if(!source||source.scan_status!=='clean')throw new HttpError(409,'An approved evaluation source is unavailable or no longer scan-cleared.');
-      const mime=String(source.media_type),media=/^(application\\/pdf|image\\/(jpeg|png|webp))$/i.test(mime)
+      const mime=String(source.media_type),media=/^(application\/pdf|image\/(jpeg|png|webp))$/i.test(mime)
         ?await documentMediaForGemini(ctx,String(source.storage_key),mime):undefined;
       docs.push({id,fileName:String(source.file_name),classification:String(d.classification),contentText:String(d.contentText??''),media,
         extractedFactsSummary:Array.isArray(d.facts)?JSON.stringify(d.facts):undefined});
