@@ -379,13 +379,28 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
   const storageKey=`${id}/${documentId}/v1-${versionId}`;
   await storageUpload(ctx,storageKey,mime,req.body);
-  const record={id:documentId,organization_id:id,case_id:caseId,industry,file_name:name,media_type:mime,byte_size:req.body.length,
-    checksum_sha256:checksum,storage_key:storageKey,current_version:1,scan_status:'pending',uploaded_by:ctx.user.id};
-  await rest('documents',ctx,'POST',record,'return=minimal');
-  await rest('document_versions',ctx,'POST',{organization_id:id,document_id:documentId,version_number:1,storage_key:storageKey,
-    file_name:name,media_type:mime,byte_size:req.body.length,checksum_sha256:checksum,uploaded_by:ctx.user.id},'return=minimal');
+  await rpc('register_document_upload',ctx,{target_org_id:id,target_document_id:documentId,target_case_id:caseId,
+    target_industry:industry,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
+    target_checksum:checksum,target_storage_key:storageKey,target_version_id:versionId});
   await audit(ctx,id,'document.uploaded','document',documentId);
   res.status(201).json({document:{id:documentId,organizationId:id,fileName:name,mediaType:mime,sizeBytes:req.body.length,version:1,scanStatus:'pending'}});
+}));
+router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,express.raw({type:'application/octet-stream',limit:'20mb'}),handle(async(req,res,ctx)=>{
+  const id=orgId(req);const documentId=uuid(req.params.documentId,'Document ID');
+  await requireRole(ctx,id,['admin','supervisor','specialist']);
+  if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
+  const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
+  if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
+  const existing=await rest(`documents?select=id,current_version&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
+  if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
+  const versionId=crypto.randomUUID();const storageKey=`${id}/${documentId}/v-${versionId}`;
+  const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
+  await storageUpload(ctx,storageKey,mime,req.body);
+  const nextVersion=await rpc('register_document_version',ctx,{target_org_id:id,target_document_id:documentId,
+    target_version_id:versionId,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
+    target_checksum:checksum,target_storage_key:storageKey});
+  res.status(201).json({documentId,version:nextVersion,scanStatus:'pending',fileName:name});
 }));
 router.get('/organizations/:orgId/documents/:documentId/access',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);const documentId=uuid(req.params.documentId,'Document ID');await loadMembership(ctx,id);
