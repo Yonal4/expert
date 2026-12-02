@@ -296,9 +296,9 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  const redirectUri=env('INTEGRATIONS_OAUTH_REDIRECT_URI'),stateSecret=env('INTEGRATION_OAUTH_STATE_SECRET');
  const scopes=parsed.data.scopes.length?parsed.data.scopes:[...adapter.requiredScopes];
  if(scopes.some(scope=>!adapter.allowedScopes.includes(scope))||adapter.requiredScopes.some(scope=>!scopes.includes(scope)))throw new HttpError(400,'Requested permissions exceed or omit the provider adapter scope policy.');
- const nonce=crypto.randomUUID(),expiresAt=Math.floor(Date.now()/1000)+300;
- const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,exp:expiresAt});
- const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes});
+ const nonce=crypto.randomUUID(),expiresAt=Math.floor(Date.now()/1000)+300,codeVerifier=adapter.supportsPkce?crypto.randomBytes(32).toString('base64url'):undefined;
+ const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,codeVerifier,exp:expiresAt});
+ const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes,codeVerifier});
  await serviceRest('/rest/v1/integration_oauth_states',{nonce,organization_id:org,user_id:ctx.user.id,provider_id:providerId,expires_at:new Date(expiresAt*1000).toISOString()},'POST','return=minimal');
  await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes,reason:parsed.data.reason}},'POST','return=minimal');
  res.json({authorizationUrl,status:'authorization_required',providerId,requestedScopes:scopes});
@@ -316,7 +316,7 @@ router.get('/integrations/oauth/callback/:providerId',asyncHandler(async(req,res
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Provider adapter is not enabled; no external connection was saved.');
  const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
  if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'The authorizing user no longer has access to this organization.');
- const tokens=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri)})),requested=payload.scopes as string[];
+ const tokens=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined})),requested=payload.scopes as string[];
  if(requested.some(scope=>!tokens.scopes.includes(scope)))throw new HttpError(403,'The provider did not grant every requested permission.');
  const key=env('INTEGRATION_CREDENTIALS_KEY'),connectionRows=await serviceRest('/rest/v1/integration_connections?on_conflict=organization_id,provider_id',{organization_id:org,provider_id:providerId,status:'connected',granted_scopes:tokens.scopes,connected_by:userId,connected_at:new Date().toISOString(),last_error_code:null},'POST','resolution=merge-duplicates,return=representation');
  if(!Array.isArray(connectionRows)||!connectionRows.length)throw new HttpError(503,'The integration connection could not be saved.');
