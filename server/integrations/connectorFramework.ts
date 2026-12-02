@@ -3,6 +3,8 @@ export interface OAuthTokens {accessToken:string;refreshToken?:string;expiresAt?
 export interface NormalizedExternalRecord {organizationId:string;providerId:string;externalId:string;recordType:string;sourceMetadata:Record<string,unknown>;payload:Record<string,unknown>}
 export interface ConnectorAdapter {
  readonly provider:IntegrationProvider;
+ readonly allowedScopes:readonly string[];
+ readonly requiredScopes:readonly string[];
  buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[]}):string;
  exchangeCode(input:{code:string;redirectUri:string}):Promise<OAuthTokens>;
  refreshTokens(input:{refreshToken:string}):Promise<OAuthTokens>;
