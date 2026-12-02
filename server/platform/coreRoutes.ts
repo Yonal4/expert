@@ -646,7 +646,8 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   const activePromptRows=await rest('improvement_prompt_versions?select=id,system_prompt,domain_config&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
   const activePrompt=Array.isArray(activePromptRows)&&activePromptRows.length?activePromptRows[0] as JsonObject:null;
   const requestSnapshot={caseId,taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,userPrompt,
-    documents:documents.map(d=>({id:d.id,fileName:d.fileName,classification:d.classification,contentText:d.contentText})),
+    documents:documents.map(d=>({id:d.id,fileName:d.fileName,classification:d.classification,contentText:d.contentText,
+      facts:ruleDocs.find(r=>r.id===d.id)?.facts??[]})),deterministicValidations:checks.map(x=>({ruleId:x.ruleId,ruleTitle:x.title,severity:x.severity,message:x.message})),
     approvedKnowledge:approvedKnowledge.map(k=>({id:k.id,title:k.title,jurisdiction:k.jurisdiction,sourceReference:k.sourceReference,content:k.content}))};
   let result: Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
   try { result=await runSharedIntelligencePipeline({
@@ -769,13 +770,28 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
   let baselineCorrect=0,candidateCorrect=0,baseErrors=0,candidateErrors=0,baseEscalated=0,candidateEscalated=0;
   let baselineLatency=0,candidateLatency=0,inputTokens=0,outputTokens=0;
   const caseResults:JsonObject[]=[];
+  if(industry==='medical'&&!await healthcarePrivacyVerified(ctx,org))throw new HttpError(403,'Medical regression evaluation requires verified healthcare privacy controls.');
   for(const item of cases){
     const snapshot=item.evaluation_input as JsonObject,docInputs=Array.isArray(snapshot.documents)?snapshot.documents as JsonObject[]:[];
-    const docs=docInputs.map(d=>({id:String(d.id),fileName:String(d.fileName),classification:String(d.classification),contentText:String(d.contentText??'')}));
+    const caseId=uuid(snapshot.caseId,'Evaluation case ID');
+    const docIds=docInputs.map(d=>uuid(d.id,'Evaluation document ID'));
+    const sourceRows=docIds.length?await rest('documents?select=id,file_name,scan_status,storage_key,media_type&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=in.('+docIds.join(',')+')',ctx):[];
+    const sourceMap=new Map(Array.isArray(sourceRows)?(sourceRows as JsonObject[]).map(row=>[String(row.id),row]):[]);
+    const docs=[];
+    for(const d of docInputs){
+      const id=String(d.id),source=sourceMap.get(id);
+      if(!source||source.scan_status!=='clean')throw new HttpError(409,'An approved evaluation source is unavailable or no longer scan-cleared.');
+      const mime=String(source.media_type),media=/^(application\\/pdf|image\\/(jpeg|png|webp))$/i.test(mime)
+        ?await documentMediaForGemini(ctx,String(source.storage_key),mime):undefined;
+      docs.push({id,fileName:String(source.file_name),classification:String(d.classification),contentText:String(d.contentText??''),media,
+        extractedFactsSummary:Array.isArray(d.facts)?JSON.stringify(d.facts):undefined});
+    }
     const knowledge=Array.isArray(snapshot.approvedKnowledge)?snapshot.approvedKnowledge as JsonObject[]:[];
+    const validations=Array.isArray(snapshot.deterministicValidations)?snapshot.deterministicValidations as JsonObject[]:[];
     const baseRequest={industry:toContractIndustry(industry as IndustryId),taskType:String(snapshot.taskType??item.workflow_type),jurisdiction:typeof snapshot.jurisdiction==='string'?snapshot.jurisdiction:null,
-      userPrompt:String(snapshot.userPrompt??'Evaluate this approved synthetic or tenant-scoped case using its original workflow.'),documents:docs,
-      approvedKnowledge:knowledge.map(k=>({id:String(k.id),title:String(k.title),jurisdiction:String(k.jurisdiction),sourceReference:String(k.sourceReference),content:String(k.content)}))};
+      userPrompt:String(snapshot.userPrompt??'Evaluate this approved tenant-scoped case using its original workflow.'),documents:docs,
+      approvedKnowledge:knowledge.map(k=>({id:String(k.id),title:String(k.title),jurisdiction:String(k.jurisdiction),sourceReference:String(k.sourceReference),content:String(k.content)})),
+      deterministicValidations:validations.map(v=>({ruleId:String(v.ruleId),ruleTitle:String(v.ruleTitle),severity:String(v.severity),message:String(v.message)}))};
     let base:Awaited<ReturnType<typeof runSharedIntelligencePipeline>>,next:Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
     try{
       base=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:baseline?String(baseline.system_prompt):undefined,domainConfigOverride:baseline&&baseline.domain_config&&typeof baseline.domain_config==='object'?baseline.domain_config as JsonObject:undefined});
