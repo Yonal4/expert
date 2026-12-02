@@ -64,14 +64,12 @@ async function main() {
   // 2. Live Gemini API Execution (when GEMINI_API_KEY is configured)
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    console.log('
-[SKIPPED LIVE GEMINI RUN] GEMINI_API_KEY is not set in this shell environment.');
+    console.log('\\n[SKIPPED LIVE GEMINI RUN] GEMINI_API_KEY is not set in this shell environment.');
     console.log('Live model tests can be triggered via POST /api/ai/run-test-suite when GEMINI_API_KEY is configured.');
     process.exit(structuralErrors > 0 ? 1 : 0);
   }
 
-  console.log('
-Running live Gemini API evaluation across all 20 synthetic test cases...');
+  console.log('\\nRunning live Gemini API evaluation across all 20 synthetic test cases...');
   const summary = await runIntelligenceTestSuite();
   console.log(`
 Results: ${summary.passedCount}/${summary.totalCases} passed (${summary.failedCount} failed)`);
