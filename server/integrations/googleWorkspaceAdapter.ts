@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import {z} from 'zod';
-import {integrationProvider} from '../../shared/integrations';
+import {integrationProvider,type IntegrationProvider} from '../../shared/integrations';
 import type {ConnectorAdapter,NormalizedExternalRecord,OAuthTokens} from './connectorFramework';
 import {NormalizedExternalRecordSchema,OAuthTokensSchema} from './connectorFramework';
 
@@ -32,7 +32,7 @@ const config={
 } as const;
 type ProviderConfig=typeof config[GoogleWorkspaceProviderId];
 export class GoogleWorkspaceAdapter implements ConnectorAdapter {
- readonly provider;
+ readonly provider:IntegrationProvider;
  readonly allowedScopes:readonly string[];
  readonly requiredScopes:readonly string[];
  readonly supportsPkce=true;
