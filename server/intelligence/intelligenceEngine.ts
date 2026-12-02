@@ -204,6 +204,9 @@ export function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:Shar
   for(const field of raw.extracted_fields??[]){const doc=docs.get(field.source_document);
     if(!doc||!pageValid(doc,field.page_or_section))return false;
     if(!field.evidence_text.trim()||!doc.contentText.toLowerCase().includes(field.evidence_text.toLowerCase()))return false;
+    const normalizedValue=field.extracted_value.toLowerCase().replace(/[^a-z0-9.]/g,'');
+    const normalizedQuote=field.evidence_text.toLowerCase().replace(/[^a-z0-9.]/g,'');
+    if(!normalizedValue||!normalizedQuote.includes(normalizedValue))return false;
   }
   for(const evidence of raw.evidence??[]){const doc=docs.get(evidence.source_document);
     if(!doc||!pageValid(doc,evidence.page_or_section))return false;
