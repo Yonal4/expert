@@ -1083,7 +1083,7 @@ router.post('/integrations/shopify/webhooks/app-uninstalled',asyncHandler(async(
  if(!shopifyAdapter.isConfigured())throw new HttpError(503,'Shopify webhook verification is not configured.');
  if(topic!=='app/uninstalled')throw new HttpError(400,'Unexpected Shopify webhook topic.');
  let shop:string,payload:JsonObject;try{shop=normalizeShopifyDomain(shopHeader);payload=bodyObject(JSON.parse(rawBody.toString('utf8')));const payloadShop=normalizeShopifyDomain(String(payload.myshopify_domain??payload.shop_domain??''));if(payloadShop!==shop)throw new Error('Shop mismatch');}catch{throw new HttpError(400,'Shopify webhook store identity is invalid.');}
- await shopifyAdapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':String(req.headers['x-shopify-hmac-sha256']??''),'x-shopify-webhook-id':String(req.headers['x-shopify-webhook-id']??'')},body:rawBody});
+ try{await shopifyAdapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':String(req.headers['x-shopify-hmac-sha256']??''),'x-shopify-webhook-id':String(req.headers['x-shopify-webhook-id']??'')},body:rawBody});}catch{throw new HttpError(401,'Shopify webhook signature or delivery ID is invalid.');}
  const deliveryId=String(req.headers['x-shopify-webhook-id']??''),digest=crypto.createHash('sha256').update(rawBody).digest('hex');
  const connections=await serviceRest('/rest/v1/integration_connections?select=id,organization_id,provider_id&provider_id=eq.shopify&external_account_ref=eq.'+encodeURIComponent(shop));
  if(!Array.isArray(connections)){res.status(202).json({accepted:true,matchedConnections:0});return;}
