@@ -440,7 +440,7 @@ router.post('/internal/document-scan-result',asyncHandler(async(req,res)=>{
 }));
 router.get('/organizations/:orgId/documents',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await loadMembership(ctx,id);
-  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,extracted_text,extraction_status,scanned_at,extraction_page_count,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
+  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,extraction_status,scanned_at,extraction_page_count,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
   res.json({documents:rows});
 }));
 const allowedMime=new Set(['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
