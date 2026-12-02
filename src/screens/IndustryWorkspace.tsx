@@ -15,6 +15,12 @@ const fields:Record<Industry,Array<{key:string;label:string;type?:string}>>={
 };
 const stages:Record<Industry,string[]>={trade:['intake','document_collection','comparison','exception_review','ready_for_human_review','closed'],claims:['intake','evidence_collection','specialist_review','decision_pending','closed'],medical:['intake','completeness_check','eligibility_support','denial_analysis','qualified_review','appeal_preparation','closed'],finance:['intake','extraction','categorization','reconciliation','tax_research','professional_review','closed']};
 const pretty=(s:string)=>s.replaceAll('_',' ');
+const fieldMap:Record<Industry,Record<string,string>>={
+ trade:{purchase_order_number:'purchaseOrderNumber',invoice_number:'invoiceNumber',shipment_reference:'shipmentReference',incoterms:'incoterms',currency:'currency'},
+ claims:{claim_number:'claimNumber',policy_reference:'policyReference',incident_date:'reportedLossDate',reported_loss_date:'reportedLossDate',claimed_amount:'reportedAmount',reported_amount:'reportedAmount',currency:'currency',claim_summary:'claimSummary'},
+ medical:{billed_amount:'billedAmount',paid_amount:'paidAmount',payer_name:'payerName',claim_control_number:'claimControlNumber',service_period_start:'servicePeriodStart',service_period_end:'servicePeriodEnd',currency:'currency'},
+ finance:{tax_period:'taxPeriod',base_currency:'baseCurrency',currency:'baseCurrency',invoice_count:'invoiceCount',receipt_count:'receiptCount'}
+};
 const docsFor:Record<Industry,string[]>={trade:INDUSTRY_MODULES.trade.documentTypes,claims:INDUSTRY_MODULES.claims.documentTypes,medical:INDUSTRY_MODULES.medical.documentTypes,finance:INDUSTRY_MODULES.finance.documentTypes};
 export function IndustryWorkspace({orgId,orgName,industry,role,cases}:Props){
  const module=INDUSTRY_MODULES[industry], eligible=useMemo(()=>cases.filter(c=>c.industry===industry),[cases]);
@@ -76,6 +82,15 @@ export function IndustryWorkspace({orgId,orgName,industry,role,cases}:Props){
    setAnalysis((result as any).output??null);await refresh(orgId,caseId);return result;
   },'Analysis saved. A shared human review and task were created.');
  }
+ function applyAnalysisToDraft(){
+  const fields=Array.isArray(analysis?.extractedFields)?analysis.extractedFields as Row[]:[];
+  const patch:Row={};
+  for(const field of fields){const key=fieldMap[industry][String(field.fieldName??'').toLowerCase()];if(!key)continue;
+   const value=String(field.extractedValue??'').trim();if(!value)continue;
+   patch[key]=['reportedAmount','billedAmount','paidAmount','invoiceCount','receiptCount'].includes(key)?Number(value.replace(/[^0-9.-]/g,'')):value;
+  }
+  setDraft(v=>({...v,...patch}));setNotice(Object.keys(patch).length?'Evidence-linked fields copied into the workflow draft. Review each value, then save the workflow.':'This result contains no directly mappable fields for this workflow.');
+ }
  async function loadKnowledge(j:string){
   setJurisdiction(j);
   if(!j.trim()){setKnowledge([]);return}
@@ -114,7 +129,7 @@ export function IndustryWorkspace({orgId,orgName,industry,role,cases}:Props){
    <section className="pc-card"><div className="iw-heading"><div><h3>AI workflow analysis</h3><p>Analysis is advisory, cites attached documents and exact-jurisdiction approved knowledge, and always creates a human review and shared task.</p></div><button className="pc-secondary" disabled={!data.runs.length} onClick={()=>{const caseRecord=eligible.find(c=>c.id===caseId);if(caseRecord)downloadIndustryReport({organizationName:orgName,industry:module.title,caseRecord,workflow:data.workflow,documents:data.documents,runs:data.runs,reviews:data.reviews,tasks:data.sharedTasks});}}>Download report</button></div>
     <form className="iw-form" onSubmit={e=>{e.preventDefault();void analyze()}}><label>Workflow task<select value={taskType} onChange={e=>setTaskType(e.target.value)}>{module.workflowTypes.map(w=><option key={w} value={w}>{pretty(w)}</option>)}</select></label>
      <button className="pc-primary" disabled={busy||!data.documents.some(d=>d.scanStatus==='clean'&&d.extractionStatus==='complete'&&String(d.extractedText??'').trim())}>Run analysis</button></form>
-    {analysis&&<div className="iw-analysis"><h4>{pretty(String(analysis.status??'analysis'))} · Human review required</h4><p>{analysis.summary}</p>{analysis.findings?.length>0&&<ul>{analysis.findings.map((f:Row,i:number)=><li key={i}><strong>{pretty(f.severity)}:</strong> {f.description} <small>{f.evidence}</small></li>)}</ul>}
+    {data.runs.length>1&&<details><summary>Earlier saved analyses ({data.runs.length-1})</summary>{data.runs.slice(1).map((run:Row)=><button key={run.id} type="button" className="pc-secondary" onClick={()=>setAnalysis(run.output)}>{pretty(run.taskType)} · {run.createdAt?new Date(run.createdAt).toLocaleString():''}</button>)}</details>}{analysis&&<div className="iw-analysis"><button type="button" className="pc-secondary" onClick={applyAnalysisToDraft}>Apply extracted fields to workflow draft</button><h4>{pretty(String(analysis.status??'analysis'))} · Human review required</h4><p>{analysis.summary}</p>{analysis.findings?.length>0&&<ul>{analysis.findings.map((f:Row,i:number)=><li key={i}><strong>{pretty(f.severity)}:</strong> {f.description} <small>{f.evidence}</small></li>)}</ul>}
      {analysis.missingInformation?.length>0&&<p><strong>Missing:</strong> {analysis.missingInformation.join(', ')}</p>}
      {analysis.recommendedActions?.length>0&&<ul>{analysis.recommendedActions.map((a:string,i:number)=><li key={i}>{a}</li>)}</ul>}
      {analysis.evidence?.length>0&&<details><summary>Evidence references</summary><ul>{analysis.evidence.map((e:Row,i:number)=><li key={i}>{e.sourceDocument} · {e.pageOrSection} · {e.excerpt}</li>)}</ul></details>}
