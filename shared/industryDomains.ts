@@ -54,5 +54,12 @@ export function validateIndustryPayload(industry:IndustryId,value:Record<string,
  for(const k of ['notes','claimSummary','reportSummary','shipmentReference','purchaseOrderNumber','invoiceNumber','incoterms','currency','claimNumber','policyReference','payerName','claimControlNumber','patientReferenceToken','taxPeriod','baseCurrency'])bounded(k,4000);
  for(const k of ['reportedAmount','billedAmount','paidAmount'])if(value[k]!==undefined&&value[k]!==null&&(!Number.isFinite(Number(value[k]))||Number(value[k])<0))errors.push(k+' must be a non-negative number.');
  for(const k of ['missingEvidence','denialCodes','missingBillingEvidence','requiredDocuments'])if(value[k]!==undefined&&(!Array.isArray(value[k])||value[k].length>30||value[k].some(v=>typeof v!=='string'||v.length>160)))errors.push(k+' must be a list of at most 30 short text values.');
+ if(industry==='trade'&&Array.isArray(value.requiredDocuments)&&value.requiredDocuments.some(v=>!INDUSTRY_MODULES.trade.documentTypes.includes(String(v))))errors.push('requiredDocuments contains an unsupported trade document type.');
+ for(const k of ['documentChecklist','exceptions','policyReferences','codingSuggestions','transactionCategories','taxResearchSources']){
+  if(value[k]!==undefined&&(!Array.isArray(value[k])||value[k].length>100||JSON.stringify(value[k]).length>20000))errors.push(k+' must be a JSON list of at most 100 entries and 20 KB.');
+ }
+ for(const k of ['reportedLossDate','servicePeriodStart','servicePeriodEnd'])if(value[k]!==undefined&&value[k]!==null&&value[k]!==''&&(typeof value[k]!=='string'||!/^\\d{4}-\\d{2}-\\d{2}$/.test(value[k] as string)||!Number.isFinite(Date.parse(value[k] as string))))errors.push(k+' must be an ISO date (YYYY-MM-DD).');
+ if(industry==='finance')for(const k of ['invoiceCount','receiptCount'])if(value[k]!==undefined&&(!Number.isInteger(Number(value[k]))||Number(value[k])<0))errors.push(k+' must be a non-negative whole number.');
+ if(industry==='medical'&&value.patientReferenceToken!==undefined&&value.patientReferenceToken!==''&&!/^tok_[A-Za-z0-9_-]{16,96}$/.test(String(value.patientReferenceToken)))errors.push('patientReferenceToken must be an opaque token, not a patient identifier.');
  return errors;
 }
