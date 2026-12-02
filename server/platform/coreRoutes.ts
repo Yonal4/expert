@@ -25,6 +25,24 @@ function env(name: string): string {
 function supabaseUrl(): string { return env('SUPABASE_URL'); }
 function anonKey(): string { return env('SUPABASE_ANON_KEY'); }
 function serviceRoleKey(): string { return env('SUPABASE_SERVICE_ROLE_KEY'); }
+function scanWebhookSecret(): string { return env('DOCUMENT_SCAN_WEBHOOK_SECRET'); }
+function validateUploadSignature(mime:string,bytes:Buffer):void {
+ const ascii=bytes.toString('latin1',0,Math.min(bytes.length,8));
+ const valid=mime==='application/pdf'?ascii.startsWith('%PDF-'):
+  mime==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):
+  mime==='image/jpeg'?bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff:
+  mime==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'?bytes[0]===0x50&&bytes[1]===0x4b&&bytes[2]===0x03&&bytes[3]===0x04:
+  (mime==='text/plain'||mime==='text/csv')&&!bytes.includes(0)&&!bytes.toString('utf8').includes('\\ufffd');
+ if(!valid)throw new HttpError(415,'The uploaded file content does not match its declared file type.');
+}
+function verifyScanSignature(req:Request):void {
+ const timestamp=String(req.headers['x-scan-timestamp']??''),signature=String(req.headers['x-scan-signature']??'');
+ const seconds=Number(timestamp),raw=(req as Request&{rawBody?:Buffer}).rawBody;
+ if(!raw||!Number.isInteger(seconds)||Math.abs(Date.now()/1000-seconds)>300||!/^sha256=[a-f0-9]{64}$/i.test(signature))throw new HttpError(401,'Invalid or expired scanner signature.');
+ const expected=crypto.createHmac('sha256',scanWebhookSecret()).update(timestamp+'.').update(raw).digest();
+ const provided=Buffer.from(signature.slice(7),'hex');
+ if(provided.length!==expected.length||!crypto.timingSafeEqual(provided,expected))throw new HttpError(401,'Invalid scanner signature.');
+}
 
 function bodyObject(value: unknown): JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'A JSON object is required.');
@@ -392,9 +410,31 @@ router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req
   res.json({task:rows[0]});
 }));
 
+router.post('/internal/document-scan-result',asyncHandler(async(req,res)=>{
+ verifyScanSignature(req);const b=bodyObject(req.body);
+ const org=uuid(b.organizationId,'Organization ID'),documentId=uuid(b.documentId,'Document ID');
+ const checksum=text(b.checksumSha256,'SHA-256 checksum',64,64).toLowerCase();
+ if(!/^[a-f0-9]{64}$/.test(checksum))throw new HttpError(400,'Checksum must be a SHA-256 hex digest.');
+ const status=oneOf(b.status,'Scan status',['clean','rejected','failed'] as const),scannedAt=text(b.scannedAt,'Scan timestamp',20,40);
+ if(!Number.isFinite(Date.parse(scannedAt))||Math.abs(Date.now()-Date.parse(scannedAt))>5*60*1000)throw new HttpError(400,'Scan timestamp is invalid or expired.');
+ const extractedText=status==='clean'?text(b.extractedText,'Extracted text',1,100000):'';
+ const pageCount=b.pageCount===undefined?null:Number(b.pageCount);
+ if(pageCount!==null&&(!Number.isInteger(pageCount)||pageCount<1||pageCount>10000))throw new HttpError(400,'Page count is invalid.');
+ const key=serviceRoleKey();
+ const rows=await supabase('/rest/v1/documents?select=id,checksum_sha256,scan_status&organization_id=eq.'+org+'&id=eq.'+documentId+'&limit=1',key);
+ if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Document not found.');
+ const doc=rows[0] as JsonObject;
+ if(String(doc.checksum_sha256).toLowerCase()!==checksum||doc.scan_status!=='pending')throw new HttpError(409,'The scanner result does not match a pending document.');
+ const updated=await supabase('/rest/v1/documents?organization_id=eq.'+org+'&id=eq.'+documentId+'&scan_status=eq.pending',key,{
+  method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({scan_status:status,scanned_at:new Date(scannedAt).toISOString(),extracted_text:extractedText,
+   extraction_status:status==='clean'?'complete':'failed',extraction_page_count:pageCount})
+ });
+ if(!Array.isArray(updated)||!updated.length)throw new HttpError(409,'The document changed before the scan result was saved.');
+ res.json({documentId,scanStatus:status,extractionStatus:status==='clean'?'complete':'failed'});
+}));
 router.get('/organizations/:orgId/documents',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await loadMembership(ctx,id);
-  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
+  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,extracted_text,extraction_status,scanned_at,extraction_page_count,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
   res.json({documents:rows});
 }));
 const allowedMime=new Set(['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
@@ -403,6 +443,7 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  validateUploadSignature(mime,req.body);
   const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\/\0-\x1f]/g,'_');
   const b=bodyObject(req.query);
   const org=await organization(ctx,id);const industry=oneOf(b.industry??org.primary_industry,'Industry',['trade','claims','medical','finance'] as const);
@@ -424,6 +465,7 @@ router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,
   if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  validateUploadSignature(mime,req.body);
   const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\/\0-\x1f]/g,'_');
   const existing=await rest(`documents?select=id,current_version,industry&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
   if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
@@ -618,15 +660,18 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   const ruleDocs:IndustrySourceDocument[]=[];
   for(const item of b.documents){
     const d=bodyObject(item),documentId=uuid(d.documentId,'Document ID');
-    const contentText=typeof d.contentText==='string'?text(d.contentText,'Source text',0,20000):'';total+=contentText.length;
+    const submittedText=typeof d.contentText==='string'?text(d.contentText,'Source text',0,20000):'';
     if(total>50000)throw new HttpError(413,'Combined source text exceeds the analysis limit.');
     const classification=oneOf(d.classification,'Document type',INDUSTRY_MODULES[industry].documentTypes);
-    const rows=await rest('documents?select=id,file_name,scan_status,storage_key,media_type&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
+    const rows=await rest('documents?select=id,file_name,scan_status,storage_key,media_type,extracted_text,extraction_status&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
     if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Source document is not attached to this case.');
-    const source=rows[0] as JsonObject;if(source.scan_status!=='clean')throw new HttpError(423,'Every analysis source must have a successful security scan.');
+    const source=rows[0] as JsonObject;if(source.scan_status!=='clean'||source.extraction_status!=='complete')throw new HttpError(423,'Every analysis source must have a successful security scan and text extraction.');
+    const contentText=String(source.extracted_text??'');
+    if(!contentText||submittedText&&submittedText!==contentText)throw new HttpError(409,'Use the server-verified extracted text for this source document.');
+    total+=contentText.length;if(total>50000)throw new HttpError(413,'Combined extracted source text exceeds the analysis limit.');
     const fileName=String(source.file_name),mediaType=String(source.media_type);
     const media=/^(application\/pdf|image\/(jpeg|png|webp))$/i.test(mediaType)?await documentMediaForGemini(ctx,String(source.storage_key),mediaType):undefined;
-    if(!contentText&&!media)throw new HttpError(400,'Provide verified source text or attach a supported PDF/image source.');
+    if(!contentText)throw new HttpError(409,'The trusted scanner has not supplied extracted text for this document.');
     documents.push({id:documentId,fileName,classification,contentText,media});
     const submittedFacts=Array.isArray(d.facts)?d.facts.slice(0,50):[];
     const facts=submittedFacts.map(f=>{
