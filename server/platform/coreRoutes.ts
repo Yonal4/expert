@@ -553,7 +553,12 @@ router.put('/organizations/:orgId/industries/:industry/cases/:caseId',authRequir
   const b=bodyObject(req.body),errors=validateIndustryPayload(industry,b);
   if(errors.length)throw new HttpError(400,errors.join(' '));
   const map=domainFieldMap(industry),row:JsonObject={organization_id:org,case_id:caseId,jurisdiction:text(b.jurisdiction,'Jurisdiction',2,120),updated_by:ctx.user.id};
-  for(const [key,column] of Object.entries(map))if(b[key]!==undefined)row[column]=b[key];
+  for(const [key,column] of Object.entries(map))if(b[key]!==undefined){
+    let value=b[key];
+    if(value===''&&['reportedLossDate','servicePeriodStart','servicePeriodEnd','reportedAmount','billedAmount','paidAmount'].includes(key))value=null;
+    if(value===''&&['invoiceCount','receiptCount'].includes(key))value=0;
+    row[column]=value;
+  }
   const rows=await rest(industryTables[industry]+'?on_conflict=organization_id,case_id&select=*',ctx,'POST',row,'resolution=merge-duplicates,return=representation');
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(503,'The industry workflow could not be saved.');
   res.json({workflow:rows[0]});
