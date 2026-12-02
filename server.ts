@@ -20,14 +20,21 @@ async function startServer() {
     res.json({ status: 'ok', service: 'expertos-api' });
   });
 
-  app.use('/api/auth', createInMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 }));
+  if (ENV_CONFIG.nodeEnv === 'production' && (!process.env.SUPABASE_URL || !process.env.SUPABASE_ANON_KEY)) {
+    throw new Error('SUPABASE_URL and SUPABASE_ANON_KEY are required in production.');
+  }
+
   app.use('/api/v1/auth', createInMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 }));
   app.use('/api/v1', platformRouter);
   app.use('/api/v1', platformErrorHandler);
 
-  app.use('/api/auth', authRouter);
-  app.use('/api/orgs', orgRouter);
-  app.use('/api', workspaceRouter);
+  // File-backed prototype APIs are development-only. Production serves the Supabase/RLS platform API.
+  if (ENV_CONFIG.nodeEnv !== 'production') {
+    app.use('/api/auth', createInMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 }));
+    app.use('/api/auth', authRouter);
+    app.use('/api/orgs', orgRouter);
+    app.use('/api', workspaceRouter);
+  }
 
   if (ENV_CONFIG.nodeEnv !== 'production') {
     const vite = await createViteServer({
