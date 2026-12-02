@@ -14,6 +14,15 @@ assert(tradeResults.some(x=>x.ruleId==='TRD-XDOC'&&x.severity==='high'),'Trade q
 assert(tradeResults.find(x=>x.ruleId==='TRD-XDOC')?.evidence[0]?.sourceDocumentId,'Trade findings must preserve a source reference.');
 assert(runIndustryRules('trade',[document('q','invoice.pdf','Commercial Invoice',[], 'pending')]).some(x=>x.ruleId==='TRADE-QUARANTINE'),'Quarantined trade documents must be excluded.');
 assert(runIndustryRules('claims',[document('f','Claim Form.pdf','Claim Form')]).some(x=>x.ruleId==='CLM-POLICY'),'Claims must flag a missing policy schedule.');
+const finance=[
+ document('inv','Vendor Invoice.pdf','Vendor Invoice',[{fieldName:'invoice_total',value:'100.00',sourceDocumentId:'inv',sourceDocument:'Vendor Invoice.pdf',pageOrSection:'p. 1',evidenceText:'Total: 100.00'}]),
+ document('bank','Bank Statement.csv','Bank Statement',[{fieldName:'transaction_amount',value:'90.00',sourceDocumentId:'bank',sourceDocument:'Bank Statement.csv',pageOrSection:'row 5',evidenceText:'Amount: 90.00'}]),
+];
+assert(runIndustryRules('finance',finance).some(x=>x.ruleId==='FIN-RECON'),'Finance must flag an amount reconciliation variance.');
+assert(validateIndustryPayload('medical',{patientReferenceToken:'Jane Doe'}).length>0,'Medical workflow must reject direct patient identifiers.');
+assert(validateIndustryPayload('medical',{patientReferenceToken:'tok_0123456789abcdef'}).length===0,'Medical workflow may accept opaque patient tokens after its server privacy gate.');
+assert(validateIndustryPayload('claims',{workflowStage:'rejected'}).length>0,'Claim workflow must reject autonomous outcome states.');
+
 const medical=[
  document('claim','CMS-1500.pdf','CMS-1500',[
   {fieldName:'billed_amount',value:'100',sourceDocumentId:'claim',sourceDocument:'CMS-1500.pdf',pageOrSection:'Box 28',evidenceText:'Total charge $100'},
