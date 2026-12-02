@@ -32,7 +32,7 @@ create table public.improvement_feedback (
 );
 
 create or replace function public.validate_improvement_feedback_scope()
-returns trigger language plpgsql set search_path=public,pg_temp as $
+returns trigger language plpgsql set search_path=public,pg_temp as $$
 declare run_case uuid; run_industry text; run_workflow text; task_case uuid;
 begin
  select case_id,industry,task_type into run_case,run_industry,run_workflow from public.industry_ai_runs
@@ -45,7 +45,7 @@ begin
   if not found or task_case is distinct from new.case_id then raise exception 'feedback task must belong to the same case' using errcode='23514'; end if;
  end if;
  return new;
-end $;
+end $$;
 create trigger improvement_feedback_scope_guard before insert on public.improvement_feedback
 for each row execute function public.validate_improvement_feedback_scope();
 
