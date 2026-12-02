@@ -606,7 +606,7 @@ router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequir
     rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,assigned_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
     rest('human_reviews?select=id,summary,status,requested_at,reviewed_at,evidence&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=requested_at.desc&limit=100',ctx)
   ]);
-  res.json({workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,sharedTasks,reviews,module:INDUSTRY_MODULES[industry]});
+  res.json({case:caseRecord,workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,sharedTasks,reviews,module:INDUSTRY_MODULES[industry]});
 }));
 router.put('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
