@@ -55,19 +55,26 @@ async function main() {
 
   console.log(`Deterministic guardrail & schema checks: ${structuralErrors === 0 ? 'ALL PASSED' : `${structuralErrors} FAILED`}`);
   console.log(`Configured industry models: ${Object.keys(INDUSTRY_EXPERT_CONFIGS).map((industry) => `${industry}=${resolveGeminiModel(industry as keyof typeof INDUSTRY_OUTPUT_ZOD_SCHEMAS)}`).join(', ')}`);
-  for (const [industry, schema] of Object.entries(INDUSTRY_OUTPUT_ZOD_SCHEMAS)) {\n    const invalidEmpty = schema.safeParse({});\n    if (invalidEmpty.success) { console.error(`[FAIL] ${industry}: strict schema accepted an empty response.`); structuralErrors++; }\n  }\n  console.log(`Response schema required keys: ${(COMMON_OUTPUT_RESPONSE_SCHEMA.required || []).join(', ')}`);
+  for (const [industry, schema] of Object.entries(INDUSTRY_OUTPUT_ZOD_SCHEMAS)) {
+    const invalidEmpty = schema.safeParse({});
+    if (invalidEmpty.success) { console.error(`[FAIL] ${industry}: strict schema accepted an empty response.`); structuralErrors++; }
+  }
+  console.log(`Response schema required keys: ${(COMMON_OUTPUT_RESPONSE_SCHEMA.required || []).join(', ')}`);
 
   // 2. Live Gemini API Execution (when GEMINI_API_KEY is configured)
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    console.log('\n[SKIPPED LIVE GEMINI RUN] GEMINI_API_KEY is not set in this shell environment.');
+    console.log('
+[SKIPPED LIVE GEMINI RUN] GEMINI_API_KEY is not set in this shell environment.');
     console.log('Live model tests can be triggered via POST /api/ai/run-test-suite when GEMINI_API_KEY is configured.');
     process.exit(structuralErrors > 0 ? 1 : 0);
   }
 
-  console.log('\nRunning live Gemini API evaluation across all 20 synthetic test cases...');
+  console.log('
+Running live Gemini API evaluation across all 20 synthetic test cases...');
   const summary = await runIntelligenceTestSuite();
-  console.log(`\nResults: ${summary.passedCount}/${summary.totalCases} passed (${summary.failedCount} failed)`);
+  console.log(`
+Results: ${summary.passedCount}/${summary.totalCases} passed (${summary.failedCount} failed)`);
   for (const r of summary.results) {
     console.log(
       `[${r.passed ? 'PASS' : 'FAIL'}] ${r.id} (${r.industry} · ${r.category}) — ${r.latencyMs}ms${r.error ? ` — ERROR: ${r.error}` : ''}`
