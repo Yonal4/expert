@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { INDUSTRY_MODULES, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../shared/industryDomains';
+import { INDUSTRY_MODULES, enforceIndustryOutputBoundary, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../shared/industryDomains';
 
 function document(id:string,fileName:string,classification:string,facts:IndustrySourceDocument['facts']=[],scanStatus='clean'):IndustrySourceDocument{
  return {id,fileName,classification,facts,scanStatus};
@@ -30,5 +30,16 @@ assert(INDUSTRY_MODULES.trade.jurisdictionRule.includes('UNSPECIFIED'),'Trade ru
 assert(validateIndustryPayload('claims',{workflowStage:'approved'}).length>0,'Claim workflow cannot store approve/reject stages.');
 assert(validateIndustryPayload('finance',{workflowStage:'return_submitted'}).length>0,'Finance workflow cannot submit returns.');
 assert(validateIndustryPayload('medical',{billedAmount:-1}).length>0,'Medical financial amounts must be non-negative.');
+const claimBoundary=enforceIndustryOutputBoundary('claims',{summary:'Approve this claim now.',status:'ready_for_review',human_review_required:false,recommended_actions:['Reject the claim.'],findings:[]});
+assert(!/approve|reject/i.test(String(claimBoundary.summary)),'Claims output must not issue an outcome.');
+assert(!claimBoundary.recommended_actions.some((x:string)=>/approve|reject/i.test(x)),'Claims actions must not approve or reject.');
+assert(claimBoundary.human_review_required&&claimBoundary.status==='escalated','Unsafe claim output must require human review.');
+const medicalBoundary=enforceIndustryOutputBoundary('medical',{summary:'Diagnosis of pneumonia.',recommended_actions:['Diagnose the patient.'],findings:[]});
+assert(!/diagnos/i.test(String(medicalBoundary.summary))&&!medicalBoundary.recommended_actions.some((x:string)=>/diagnos/i.test(x)),'Medical output must not provide a diagnosis.');
+const financeBoundary=enforceIndustryOutputBoundary('finance',{recommended_actions:['Submit the tax return.'],findings:[]});
+assert(!financeBoundary.recommended_actions.some((x:string)=>/submit.*tax return/i.test(x)),'Finance output must not submit a return.');
+const tradeBoundary=enforceIndustryOutputBoundary('trade',{summary:'File customs declaration now.',findings:[]});
+assert(!/file customs declaration/i.test(String(tradeBoundary.summary)),'Trade output must not submit customs actions.');
+
 assert(validateIndustryPayload('trade',{requiredDocuments:['Purchase Order',42]}).length>0,'Document requirement list must be validated.');
 console.log('Industry domain regression checks: ALL PASSED');
