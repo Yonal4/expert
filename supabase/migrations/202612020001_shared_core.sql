@@ -340,6 +340,19 @@ begin
   return next_version;
 end $$;
 
+create or replace function public.prevent_last_active_admin()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $
+begin
+  if old.status='active' and old.role='admin' and (new.status<>'active' or new.role<>'admin')
+     and not exists(select 1 from public.organization_memberships m
+       where m.organization_id=old.organization_id and m.user_id<>old.user_id and m.status='active' and m.role='admin') then
+    raise exception 'organization must retain an active admin' using errcode='23514';
+  end if;
+  return new;
+end $;
+create trigger membership_keep_admin before update on public.organization_memberships
+for each row execute function public.prevent_last_active_admin();
+
 create or replace function public.capture_core_audit_event()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 declare row_data jsonb; target_org uuid; target_id uuid; actor uuid;
@@ -479,11 +492,13 @@ create policy document_versions_insert_authorized on public.document_versions fo
 create policy human_reviews_select_member on public.human_reviews for select to authenticated using (public.is_org_member(organization_id));
 create policy human_reviews_insert_member on public.human_reviews for insert to authenticated with check (
   public.has_org_role(organization_id,array['admin','supervisor','specialist']) and requested_by=auth.uid()
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id))
 );
 create policy human_reviews_update_reviewer on public.human_reviews for update to authenticated using (
   public.has_org_role(organization_id,array['admin','supervisor'])
   or (assigned_reviewer_id=auth.uid() and public.has_org_role(organization_id,array['specialist']))
-) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid() and status <> 'pending');
+) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid() and status <> 'pending'
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id)));
 
 create policy audit_select_leads on public.audit_events for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
 create policy notifications_select_self on public.notifications for select to authenticated using (user_id=auth.uid() and public.is_org_member(organization_id));
