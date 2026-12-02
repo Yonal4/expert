@@ -25,8 +25,9 @@ function env(name: string): string {
 }
 function supabaseUrl(): string { return env('SUPABASE_URL'); }
 function anonKey(): string { return env('SUPABASE_ANON_KEY'); }
-function serviceRoleKey(): string { return env('SUPABASE_SERVICE_ROLE_KEY'); }
-function scanWebhookSecret(): string { return env('DOCUMENT_SCAN_WEBHOOK_SECRET'); }
+function secret(name:string):string { const value=process.env[name]?.trim();if(!value)throw new HttpError(503,`Platform service is not configured (${name}).`);return value; }
+function serviceRoleKey(): string { return secret('SUPABASE_SERVICE_ROLE_KEY'); }
+function scanWebhookSecret(): string { return secret('DOCUMENT_SCAN_WEBHOOK_SECRET'); }
 function validateUploadSignature(mime:string,bytes:Buffer):void {
  const ascii=bytes.toString('latin1',0,Math.min(bytes.length,8));
  const valid=mime==='application/pdf'?ascii.startsWith('%PDF-'):
