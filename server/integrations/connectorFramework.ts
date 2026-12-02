@@ -9,13 +9,15 @@ export interface ConnectorAdapter {
  readonly allowedScopes:readonly string[];
  readonly requiredScopes:readonly string[];
  readonly supportsPkce:boolean;
- buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string}):string;
- exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string}):Promise<OAuthTokens>;
- refreshTokens(input:{refreshToken:string;signal?:AbortSignal}):Promise<OAuthTokens>;
+ isConfigured?():boolean;
+ buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean}):string;
+ exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string;requestedScopes?:string[]}):Promise<OAuthTokens>;
+ refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal}):Promise<OAuthTokens>;
+ getAccount?(tokens:OAuthTokens):Promise<{accountId:string;email?:string}>;
  revoke(input:OAuthTokens):Promise<void>;
  verifyWebhook(input:{headers:Record<string,string|undefined>;body:Buffer}):Promise<{deliveryId:string}>;
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord;
- sync(input:{organizationId:string;connectionId:string;cursor?:string;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>;
+ sync(input:{organizationId:string;connectionId:string;cursor?:string;tokens?:OAuthTokens;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>;
 }
 export class ConnectorRegistry{
  private readonly adapters=new Map<string,ConnectorAdapter>();
@@ -50,7 +52,7 @@ export async function freshOAuthTokens(input:{tenantConnectionKey:string;tokens:
  if(tokens.expiresAt&&Date.parse(tokens.expiresAt)>now+skew)return tokens;
  if(!tokens.refreshToken)throw new Error('Provider authorization must be renewed before synchronization.');
  const existing=refreshFlights.get(tenantConnectionKey);if(existing)return existing;
- const flight=(async()=>{const refreshed=OAuthTokensSchema.parse(await adapter.refreshTokens({refreshToken:tokens.refreshToken!}));await persist(refreshed);return refreshed;})();
+ const flight=(async()=>{const refreshed=OAuthTokensSchema.parse(await adapter.refreshTokens({refreshToken:tokens.refreshToken!,scopes:tokens.scopes}));await persist(refreshed);return refreshed;})();
  refreshFlights.set(tenantConnectionKey,flight);
  try{return await flight;}finally{refreshFlights.delete(tenantConnectionKey);}
 }
