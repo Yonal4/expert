@@ -5,7 +5,6 @@ import type { IndustryId } from '../../shared/types';
 import { toContractIndustry } from '../../shared/intelligenceContract';
 import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
-import {industryIntegrationRegistry} from '../integrations/industryIntegrationRegistry';
 import {INTEGRATION_CATALOG,IntegrationConnectRequestSchema,integrationProvider} from '../../shared/integrations';
 import {connectorRegistry,OAuthTokensSchema} from '../integrations/connectorFramework';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState} from '../integrations/credentialVault';
