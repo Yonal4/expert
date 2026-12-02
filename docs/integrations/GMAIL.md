@@ -13,7 +13,7 @@ Set these values in the EXPERTOS server environment:
 - `INTEGRATION_OAUTH_STATE_SECRET` (at least 32 characters)
 - `INTEGRATION_CREDENTIALS_KEY` (32 random bytes encoded as base64)
 
-Add each exact callback URI you intend to use to the Google Cloud OAuth web client, including scheme, host, path, and any configured port. Configure the Google OAuth consent screen and publish the app as required for your audience. Google may require verification and an independent security assessment because `gmail.metadata` is a restricted scope. Google Workspace administrators may also need to approve the app.
+Add each exact callback URI you intend to use to the Google Cloud OAuth web client, including scheme, host, path, and any configured port. Configure the Google OAuth consent screen and publish the app as required for your audience. The public app must complete Google OAuth/restricted-scope verification, and server-mediated restricted-scope use requires the independent security assessment. The marketplace correctly remains disabled until the Google app has the required approval. Google Workspace administrators may also need to approve the app.
 
 ## Access and data handling
 
