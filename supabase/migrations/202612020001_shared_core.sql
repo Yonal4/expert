@@ -297,6 +297,757 @@ begin
     raise exception 'forbidden' using errcode='42501';
   end if;
   if target_byte_size < 1 or target_byte_size > 20971520 or
+     char_length(target_file_name) not between 1 and 255 or
+     target_checksum !~ '^[a-f0-9]{64}
+  if target_case_id is not null and not exists (
+    select 1 from public.cases c where c.id=target_case_id and c.organization_id=target_org_id
+  ) then raise exception 'case not found' using errcode='22023'; end if;
+  if not exists (select 1 from public.organizations o where o.id=target_org_id and target_industry=any(o.enabled_industries)) then
+    raise exception 'industry disabled' using errcode='22023';
+  end if;
+  insert into public.documents(id,organization_id,case_id,industry,file_name,media_type,byte_size,checksum_sha256,storage_key,uploaded_by)
+  values(target_document_id,target_org_id,target_case_id,target_industry,target_file_name,target_media_type,target_byte_size,target_checksum,target_storage_key,auth.uid())
+  returning id into resulting_id;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,resulting_id,1,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return resulting_id;
+end $$;
+
+create or replace function public.register_document_version(
+  target_org_id uuid, target_document_id uuid, target_version_id uuid, target_file_name text,
+  target_media_type text, target_byte_size bigint, target_checksum text, target_storage_key text
+) returns integer language plpgsql security definer set search_path = public, pg_temp as $$
+declare next_version integer;
+begin
+  if auth.uid() is null or not public.has_org_role(target_org_id,array['admin','supervisor','specialist']) then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if target_byte_size < 1 or target_byte_size > 20971520 or
+     char_length(target_file_name) not between 1 and 255 or
+     target_checksum !~ '^[a-f0-9]{64}
+  update public.documents set current_version=current_version+1,storage_key=target_storage_key,
+    file_name=target_file_name,media_type=target_media_type,byte_size=target_byte_size,
+    checksum_sha256=target_checksum,scan_status='pending'
+  where id=target_document_id and organization_id=target_org_id
+  returning current_version into next_version;
+  if next_version is null then raise exception 'document not found' using errcode='22023'; end if;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,target_document_id,next_version,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return next_version;
+end $$;
+
+create or replace function public.prevent_last_active_admin()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $
+begin
+  if old.status='active' and old.role='admin' and (new.status<>'active' or new.role<>'admin')
+     and not exists(select 1 from public.organization_memberships m
+       where m.organization_id=old.organization_id and m.user_id<>old.user_id and m.status='active' and m.role='admin') then
+    raise exception 'organization must retain an active admin' using errcode='23514';
+  end if;
+  return new;
+end $;
+create trigger membership_keep_admin before update on public.organization_memberships
+for each row execute function public.prevent_last_active_admin();
+
+create or replace function public.capture_core_audit_event()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare row_data jsonb; target_org uuid; target_id uuid; actor uuid;
+begin
+  row_data := case when TG_OP='DELETE' then to_jsonb(OLD) else to_jsonb(NEW) end;
+  target_org := nullif(row_data->>'organization_id','')::uuid;
+  if TG_TABLE_NAME='organizations' then target_org := (row_data->>'id')::uuid; end if;
+  if target_org is null then return case when TG_OP='DELETE' then OLD else NEW end; end if;
+  target_id := nullif(row_data->>'id','')::uuid;
+  actor := auth.uid();
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+  values(target_org,actor,lower(TG_OP),TG_TABLE_NAME,target_id,jsonb_build_object('source','database-trigger'));
+  return case when TG_OP='DELETE' then OLD else NEW end;
+end $$;
+
+create or replace function public.notify_core_assignment()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid; target_org uuid; notice_title text; notice_body text; item_id uuid;
+begin
+  if TG_TABLE_NAME='tasks' then
+    target_user := NEW.assigned_user_id;
+    notice_title := 'Task assigned'; notice_body := NEW.title;
+  else
+    target_user := NEW.assigned_reviewer_id;
+    notice_title := 'Review requested'; notice_body := NEW.summary;
+  end if;
+  if target_user is null or target_user=auth.uid() then return NEW; end if;
+  target_org := NEW.organization_id;
+  item_id := NEW.id;
+  insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+  values(target_org,target_user,case when TG_TABLE_NAME='tasks' then 'task_assigned' else 'review_requested' end,
+    notice_title,left(notice_body,1000),case when TG_TABLE_NAME='tasks' then 'task' else 'human_review' end,item_id);
+  return NEW;
+end $$;
+
+create trigger organizations_audit after insert or update or delete on public.organizations for each row execute function public.capture_core_audit_event();
+create trigger memberships_audit after insert or update or delete on public.organization_memberships for each row execute function public.capture_core_audit_event();
+create trigger invitations_audit after insert or update or delete on public.organization_invitations for each row execute function public.capture_core_audit_event();
+create trigger cases_audit after insert or update or delete on public.cases for each row execute function public.capture_core_audit_event();
+create trigger tasks_audit after insert or update or delete on public.tasks for each row execute function public.capture_core_audit_event();
+create trigger documents_audit after insert or update or delete on public.documents for each row execute function public.capture_core_audit_event();
+create trigger document_versions_audit after insert or update or delete on public.document_versions for each row execute function public.capture_core_audit_event();
+create trigger reviews_audit after insert or update or delete on public.human_reviews for each row execute function public.capture_core_audit_event();
+create trigger tasks_notify after insert or update of assigned_user_id on public.tasks for each row execute function public.notify_core_assignment();
+create trigger reviews_notify after insert or update of assigned_reviewer_id on public.human_reviews for each row execute function public.notify_core_assignment();
+
+drop trigger if exists invitations_notify on public.organization_invitations;
+create or replace function public.notify_invitation()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid;
+begin
+  select id into target_user from public.profiles where lower(email)=lower(NEW.email) limit 1;
+  if target_user is not null then
+    insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+    values(NEW.organization_id,target_user,'organization_invitation','Organization invitation',
+      'You have been invited to join an organization.','invitation',NEW.id);
+  end if;
+  return NEW;
+end $$;
+create trigger invitations_notify after insert on public.organization_invitations for each row execute function public.notify_invitation();
+
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public,anon,authenticated;
+revoke all on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) from public,anon,authenticated;
+revoke all on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) from public,anon,authenticated;
+grant execute on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) to authenticated;
+grant execute on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) to authenticated;
+create or replace function public.update_assigned_task_status(target_org_id uuid,target_task_id uuid,target_status text)
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $
+declare changed integer;
+begin
+  if target_status not in ('todo','in_progress','blocked','completed') then raise exception 'invalid status' using errcode='22023'; end if;
+  update public.tasks set status=target_status
+  where id=target_task_id and organization_id=target_org_id
+    and public.is_org_member(target_org_id)
+    and (assigned_user_id=auth.uid() or public.has_org_role(target_org_id,array['admin','supervisor','specialist']));
+  get diagnostics changed = row_count;
+  if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
+  return true;
+end $;
+revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
+
+
+alter table public.profiles enable row level security;
+alter table public.organizations enable row level security;
+alter table public.organization_memberships enable row level security;
+alter table public.organization_invitations enable row level security;
+alter table public.cases enable row level security;
+alter table public.tasks enable row level security;
+alter table public.documents enable row level security;
+alter table public.document_versions enable row level security;
+alter table public.human_reviews enable row level security;
+alter table public.audit_events enable row level security;
+alter table public.notifications enable row level security;
+
+create policy profiles_select_self on public.profiles for select to authenticated using (id=auth.uid());
+create policy profiles_select_org_colleagues on public.profiles for select to authenticated using (
+  exists (select 1 from public.organization_memberships peer
+    where peer.user_id=profiles.id and peer.status='active' and public.is_org_member(peer.organization_id))
+);
+create policy profiles_insert_self on public.profiles for insert to authenticated with check (id=auth.uid());
+create policy profiles_update_self on public.profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
+
+create policy organizations_select_member on public.organizations for select to authenticated using (public.is_org_member(id));
+create policy organizations_update_admin on public.organizations for update to authenticated using (public.has_org_role(id,array['admin'])) with check (public.has_org_role(id,array['admin']));
+create policy memberships_select_org on public.organization_memberships for select to authenticated using (public.is_org_member(organization_id));
+create policy memberships_update_admin on public.organization_memberships for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
+create policy invitations_select_admin on public.organization_invitations for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
+create policy invitations_insert_admin on public.organization_invitations for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor']) and invited_by=auth.uid());
+create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin','supervisor'])) with check (public.has_org_role(organization_id,array['admin','supervisor']));
+
+create policy cases_select_member on public.cases for select to authenticated using (public.is_org_member(organization_id));
+create policy cases_insert_member on public.cases for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy cases_update_authorized on public.cases for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_select_member on public.tasks for select to authenticated using (public.is_org_member(organization_id));
+create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_update_authorized on public.tasks for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+
+create policy documents_select_member on public.documents for select to authenticated using (public.is_org_member(organization_id));
+create policy documents_insert_authorized on public.documents for insert to authenticated with check (
+  public.is_org_member(organization_id) and uploaded_by=auth.uid()
+  and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+);
+create policy documents_update_authorized on public.documents for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.is_org_member(organization_id));
+create policy document_versions_select_member on public.document_versions for select to authenticated using (public.is_org_member(organization_id));
+create policy document_versions_insert_authorized on public.document_versions for insert to authenticated with check (
+  public.is_org_member(organization_id) and uploaded_by=auth.uid()
+  and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+);
+
+create policy human_reviews_select_member on public.human_reviews for select to authenticated using (public.is_org_member(organization_id));
+create policy human_reviews_insert_member on public.human_reviews for insert to authenticated with check (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist']) and requested_by=auth.uid()
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id))
+);
+create policy human_reviews_update_reviewer on public.human_reviews for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor'])
+  or (assigned_reviewer_id=auth.uid() and public.has_org_role(organization_id,array['specialist']))
+) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid() and status <> 'pending'
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id)));
+
+create policy audit_select_leads on public.audit_events for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
+create policy notifications_select_self on public.notifications for select to authenticated using (user_id=auth.uid() and public.is_org_member(organization_id));
+create policy notifications_update_self on public.notifications for update to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid() and public.is_org_member(organization_id));
+
+grant usage on schema public to authenticated;
+grant select,insert on public.profiles to authenticated;
+grant update(full_name,title) on public.profiles to authenticated;
+grant select on public.organizations,public.organization_memberships,public.organization_invitations to authenticated;
+grant update(name,legal_country,primary_industry,enabled_industries,settings) on public.organizations to authenticated;
+grant update(role,status) on public.organization_memberships to authenticated;
+grant insert on public.organization_invitations to authenticated;
+grant update(status) on public.organization_invitations to authenticated;
+grant select,insert on public.cases,public.tasks to authenticated;
+grant update(title,industry,workflow_type,status,priority,assigned_user_id,due_at,jurisdiction,counterparty_name,summary) on public.cases to authenticated;
+grant update(case_id,title,description,status,priority,assigned_user_id,due_at,requires_human_approval) on public.tasks to authenticated;
+grant select on public.documents,public.document_versions to authenticated;
+grant select,insert on public.human_reviews to authenticated;
+grant update(status,decision_rationale,corrected_resolution,reviewed_by,reviewed_at) on public.human_reviews to authenticated;
+grant select on public.audit_events to authenticated;
+grant select on public.notifications to authenticated;
+grant update(read_at) on public.notifications to authenticated;
+revoke insert,update,delete on public.audit_events from authenticated;
+revoke delete on all tables in schema public from anon,authenticated;
+
+revoke all on function public.create_organization(text,text,text,text[]) from public;
+revoke all on function public.create_org_invitation(uuid,text,text,text) from public;
+revoke all on function public.accept_org_invitation(text) from public;
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public;
+grant execute on function public.create_organization(text,text,text,text[]) to authenticated;
+grant execute on function public.create_org_invitation(uuid,text,text,text) to authenticated;
+grant execute on function public.accept_org_invitation(text) to authenticated;
+
+revoke all on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) to authenticated;
+
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values ('expertos-documents','expertos-documents',false,20971520,
+  array['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+on conflict (id) do update set public=false,file_size_limit=20971520;
+
+create policy expertos_storage_read on storage.objects for select to authenticated
+using (bucket_id='expertos-documents' and public.is_org_member((storage.foldername(name))[1]::uuid));
+create policy expertos_storage_insert on storage.objects for insert to authenticated
+with check (bucket_id='expertos-documents'
+  and public.is_org_member((storage.foldername(name))[1]::uuid)
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin','supervisor','specialist']));
+create policy expertos_storage_update on storage.objects for update to authenticated
+using (bucket_id='expertos-documents'
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin','supervisor','specialist']))
+with check (bucket_id='expertos-documents'
+  and public.is_org_member((storage.foldername(name))[1]::uuid));
+create policy expertos_storage_delete on storage.objects for delete to authenticated
+using (bucket_id='expertos-documents'
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin']));
+
+commit;
+ or
+     target_storage_key not like target_org_id::text || '/' || target_document_id::text || '/%' or
+     target_media_type not in ('application/pdf','image/png','image/jpeg','text/plain','text/csv',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') then
+    raise exception 'file rejected' using errcode='22023';
+  end if;
+  if target_case_id is not null and not exists (
+    select 1 from public.cases c where c.id=target_case_id and c.organization_id=target_org_id
+  ) then raise exception 'case not found' using errcode='22023'; end if;
+  if not exists (select 1 from public.organizations o where o.id=target_org_id and target_industry=any(o.enabled_industries)) then
+    raise exception 'industry disabled' using errcode='22023';
+  end if;
+  insert into public.documents(id,organization_id,case_id,industry,file_name,media_type,byte_size,checksum_sha256,storage_key,uploaded_by)
+  values(target_document_id,target_org_id,target_case_id,target_industry,target_file_name,target_media_type,target_byte_size,target_checksum,target_storage_key,auth.uid())
+  returning id into resulting_id;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,resulting_id,1,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return resulting_id;
+end $$;
+
+create or replace function public.register_document_version(
+  target_org_id uuid, target_document_id uuid, target_version_id uuid, target_file_name text,
+  target_media_type text, target_byte_size bigint, target_checksum text, target_storage_key text
+) returns integer language plpgsql security definer set search_path = public, pg_temp as $$
+declare next_version integer;
+begin
+  if auth.uid() is null or not public.has_org_role(target_org_id,array['admin','supervisor','specialist']) then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if target_byte_size < 1 or target_byte_size > 20971520 or
+     target_media_type not in ('application/pdf','image/png','image/jpeg','text/plain','text/csv',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') then
+    raise exception 'file rejected' using errcode='22023';
+  end if;
+  update public.documents set current_version=current_version+1,storage_key=target_storage_key,
+    file_name=target_file_name,media_type=target_media_type,byte_size=target_byte_size,
+    checksum_sha256=target_checksum,scan_status='pending'
+  where id=target_document_id and organization_id=target_org_id
+  returning current_version into next_version;
+  if next_version is null then raise exception 'document not found' using errcode='22023'; end if;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,target_document_id,next_version,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return next_version;
+end $$;
+
+create or replace function public.prevent_last_active_admin()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $
+begin
+  if old.status='active' and old.role='admin' and (new.status<>'active' or new.role<>'admin')
+     and not exists(select 1 from public.organization_memberships m
+       where m.organization_id=old.organization_id and m.user_id<>old.user_id and m.status='active' and m.role='admin') then
+    raise exception 'organization must retain an active admin' using errcode='23514';
+  end if;
+  return new;
+end $;
+create trigger membership_keep_admin before update on public.organization_memberships
+for each row execute function public.prevent_last_active_admin();
+
+create or replace function public.capture_core_audit_event()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare row_data jsonb; target_org uuid; target_id uuid; actor uuid;
+begin
+  row_data := case when TG_OP='DELETE' then to_jsonb(OLD) else to_jsonb(NEW) end;
+  target_org := nullif(row_data->>'organization_id','')::uuid;
+  if TG_TABLE_NAME='organizations' then target_org := (row_data->>'id')::uuid; end if;
+  if target_org is null then return case when TG_OP='DELETE' then OLD else NEW end; end if;
+  target_id := nullif(row_data->>'id','')::uuid;
+  actor := auth.uid();
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+  values(target_org,actor,lower(TG_OP),TG_TABLE_NAME,target_id,jsonb_build_object('source','database-trigger'));
+  return case when TG_OP='DELETE' then OLD else NEW end;
+end $$;
+
+create or replace function public.notify_core_assignment()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid; target_org uuid; notice_title text; notice_body text; item_id uuid;
+begin
+  if TG_TABLE_NAME='tasks' then
+    target_user := NEW.assigned_user_id;
+    notice_title := 'Task assigned'; notice_body := NEW.title;
+  else
+    target_user := NEW.assigned_reviewer_id;
+    notice_title := 'Review requested'; notice_body := NEW.summary;
+  end if;
+  if target_user is null or target_user=auth.uid() then return NEW; end if;
+  target_org := NEW.organization_id;
+  item_id := NEW.id;
+  insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+  values(target_org,target_user,case when TG_TABLE_NAME='tasks' then 'task_assigned' else 'review_requested' end,
+    notice_title,left(notice_body,1000),case when TG_TABLE_NAME='tasks' then 'task' else 'human_review' end,item_id);
+  return NEW;
+end $$;
+
+create trigger organizations_audit after insert or update or delete on public.organizations for each row execute function public.capture_core_audit_event();
+create trigger memberships_audit after insert or update or delete on public.organization_memberships for each row execute function public.capture_core_audit_event();
+create trigger invitations_audit after insert or update or delete on public.organization_invitations for each row execute function public.capture_core_audit_event();
+create trigger cases_audit after insert or update or delete on public.cases for each row execute function public.capture_core_audit_event();
+create trigger tasks_audit after insert or update or delete on public.tasks for each row execute function public.capture_core_audit_event();
+create trigger documents_audit after insert or update or delete on public.documents for each row execute function public.capture_core_audit_event();
+create trigger document_versions_audit after insert or update or delete on public.document_versions for each row execute function public.capture_core_audit_event();
+create trigger reviews_audit after insert or update or delete on public.human_reviews for each row execute function public.capture_core_audit_event();
+create trigger tasks_notify after insert or update of assigned_user_id on public.tasks for each row execute function public.notify_core_assignment();
+create trigger reviews_notify after insert or update of assigned_reviewer_id on public.human_reviews for each row execute function public.notify_core_assignment();
+
+drop trigger if exists invitations_notify on public.organization_invitations;
+create or replace function public.notify_invitation()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid;
+begin
+  select id into target_user from public.profiles where lower(email)=lower(NEW.email) limit 1;
+  if target_user is not null then
+    insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+    values(NEW.organization_id,target_user,'organization_invitation','Organization invitation',
+      'You have been invited to join an organization.','invitation',NEW.id);
+  end if;
+  return NEW;
+end $$;
+create trigger invitations_notify after insert on public.organization_invitations for each row execute function public.notify_invitation();
+
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public,anon,authenticated;
+revoke all on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) from public,anon,authenticated;
+revoke all on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) from public,anon,authenticated;
+grant execute on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) to authenticated;
+grant execute on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) to authenticated;
+create or replace function public.update_assigned_task_status(target_org_id uuid,target_task_id uuid,target_status text)
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $
+declare changed integer;
+begin
+  if target_status not in ('todo','in_progress','blocked','completed') then raise exception 'invalid status' using errcode='22023'; end if;
+  update public.tasks set status=target_status
+  where id=target_task_id and organization_id=target_org_id
+    and public.is_org_member(target_org_id)
+    and (assigned_user_id=auth.uid() or public.has_org_role(target_org_id,array['admin','supervisor','specialist']));
+  get diagnostics changed = row_count;
+  if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
+  return true;
+end $;
+revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
+
+
+alter table public.profiles enable row level security;
+alter table public.organizations enable row level security;
+alter table public.organization_memberships enable row level security;
+alter table public.organization_invitations enable row level security;
+alter table public.cases enable row level security;
+alter table public.tasks enable row level security;
+alter table public.documents enable row level security;
+alter table public.document_versions enable row level security;
+alter table public.human_reviews enable row level security;
+alter table public.audit_events enable row level security;
+alter table public.notifications enable row level security;
+
+create policy profiles_select_self on public.profiles for select to authenticated using (id=auth.uid());
+create policy profiles_select_org_colleagues on public.profiles for select to authenticated using (
+  exists (select 1 from public.organization_memberships peer
+    where peer.user_id=profiles.id and peer.status='active' and public.is_org_member(peer.organization_id))
+);
+create policy profiles_insert_self on public.profiles for insert to authenticated with check (id=auth.uid());
+create policy profiles_update_self on public.profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
+
+create policy organizations_select_member on public.organizations for select to authenticated using (public.is_org_member(id));
+create policy organizations_update_admin on public.organizations for update to authenticated using (public.has_org_role(id,array['admin'])) with check (public.has_org_role(id,array['admin']));
+create policy memberships_select_org on public.organization_memberships for select to authenticated using (public.is_org_member(organization_id));
+create policy memberships_update_admin on public.organization_memberships for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
+create policy invitations_select_admin on public.organization_invitations for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
+create policy invitations_insert_admin on public.organization_invitations for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor']) and invited_by=auth.uid());
+create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin','supervisor'])) with check (public.has_org_role(organization_id,array['admin','supervisor']));
+
+create policy cases_select_member on public.cases for select to authenticated using (public.is_org_member(organization_id));
+create policy cases_insert_member on public.cases for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy cases_update_authorized on public.cases for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_select_member on public.tasks for select to authenticated using (public.is_org_member(organization_id));
+create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_update_authorized on public.tasks for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+
+create policy documents_select_member on public.documents for select to authenticated using (public.is_org_member(organization_id));
+create policy documents_insert_authorized on public.documents for insert to authenticated with check (
+  public.is_org_member(organization_id) and uploaded_by=auth.uid()
+  and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+);
+create policy documents_update_authorized on public.documents for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.is_org_member(organization_id));
+create policy document_versions_select_member on public.document_versions for select to authenticated using (public.is_org_member(organization_id));
+create policy document_versions_insert_authorized on public.document_versions for insert to authenticated with check (
+  public.is_org_member(organization_id) and uploaded_by=auth.uid()
+  and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+);
+
+create policy human_reviews_select_member on public.human_reviews for select to authenticated using (public.is_org_member(organization_id));
+create policy human_reviews_insert_member on public.human_reviews for insert to authenticated with check (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist']) and requested_by=auth.uid()
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id))
+);
+create policy human_reviews_update_reviewer on public.human_reviews for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor'])
+  or (assigned_reviewer_id=auth.uid() and public.has_org_role(organization_id,array['specialist']))
+) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid() and status <> 'pending'
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id)));
+
+create policy audit_select_leads on public.audit_events for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
+create policy notifications_select_self on public.notifications for select to authenticated using (user_id=auth.uid() and public.is_org_member(organization_id));
+create policy notifications_update_self on public.notifications for update to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid() and public.is_org_member(organization_id));
+
+grant usage on schema public to authenticated;
+grant select,insert on public.profiles to authenticated;
+grant update(full_name,title) on public.profiles to authenticated;
+grant select on public.organizations,public.organization_memberships,public.organization_invitations to authenticated;
+grant update(name,legal_country,primary_industry,enabled_industries,settings) on public.organizations to authenticated;
+grant update(role,status) on public.organization_memberships to authenticated;
+grant insert on public.organization_invitations to authenticated;
+grant update(status) on public.organization_invitations to authenticated;
+grant select,insert on public.cases,public.tasks to authenticated;
+grant update(title,industry,workflow_type,status,priority,assigned_user_id,due_at,jurisdiction,counterparty_name,summary) on public.cases to authenticated;
+grant update(case_id,title,description,status,priority,assigned_user_id,due_at,requires_human_approval) on public.tasks to authenticated;
+grant select on public.documents,public.document_versions to authenticated;
+grant select,insert on public.human_reviews to authenticated;
+grant update(status,decision_rationale,corrected_resolution,reviewed_by,reviewed_at) on public.human_reviews to authenticated;
+grant select on public.audit_events to authenticated;
+grant select on public.notifications to authenticated;
+grant update(read_at) on public.notifications to authenticated;
+revoke insert,update,delete on public.audit_events from authenticated;
+revoke delete on all tables in schema public from anon,authenticated;
+
+revoke all on function public.create_organization(text,text,text,text[]) from public;
+revoke all on function public.create_org_invitation(uuid,text,text,text) from public;
+revoke all on function public.accept_org_invitation(text) from public;
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public;
+grant execute on function public.create_organization(text,text,text,text[]) to authenticated;
+grant execute on function public.create_org_invitation(uuid,text,text,text) to authenticated;
+grant execute on function public.accept_org_invitation(text) to authenticated;
+
+revoke all on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) to authenticated;
+
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values ('expertos-documents','expertos-documents',false,20971520,
+  array['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+on conflict (id) do update set public=false,file_size_limit=20971520;
+
+create policy expertos_storage_read on storage.objects for select to authenticated
+using (bucket_id='expertos-documents' and public.is_org_member((storage.foldername(name))[1]::uuid));
+create policy expertos_storage_insert on storage.objects for insert to authenticated
+with check (bucket_id='expertos-documents'
+  and public.is_org_member((storage.foldername(name))[1]::uuid)
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin','supervisor','specialist']));
+create policy expertos_storage_update on storage.objects for update to authenticated
+using (bucket_id='expertos-documents'
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin','supervisor','specialist']))
+with check (bucket_id='expertos-documents'
+  and public.is_org_member((storage.foldername(name))[1]::uuid));
+create policy expertos_storage_delete on storage.objects for delete to authenticated
+using (bucket_id='expertos-documents'
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin']));
+
+commit;
+ or
+     target_storage_key not like target_org_id::text || '/' || target_document_id::text || '/%' or
+     target_media_type not in ('application/pdf','image/png','image/jpeg','text/plain','text/csv',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') then
+    raise exception 'file rejected' using errcode='22023';
+  end if;
+  update public.documents set current_version=current_version+1,storage_key=target_storage_key,
+    file_name=target_file_name,media_type=target_media_type,byte_size=target_byte_size,
+    checksum_sha256=target_checksum,scan_status='pending'
+  where id=target_document_id and organization_id=target_org_id
+  returning current_version into next_version;
+  if next_version is null then raise exception 'document not found' using errcode='22023'; end if;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,target_document_id,next_version,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return next_version;
+end $$;
+
+create or replace function public.prevent_last_active_admin()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $
+begin
+  if old.status='active' and old.role='admin' and (new.status<>'active' or new.role<>'admin')
+     and not exists(select 1 from public.organization_memberships m
+       where m.organization_id=old.organization_id and m.user_id<>old.user_id and m.status='active' and m.role='admin') then
+    raise exception 'organization must retain an active admin' using errcode='23514';
+  end if;
+  return new;
+end $;
+create trigger membership_keep_admin before update on public.organization_memberships
+for each row execute function public.prevent_last_active_admin();
+
+create or replace function public.capture_core_audit_event()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare row_data jsonb; target_org uuid; target_id uuid; actor uuid;
+begin
+  row_data := case when TG_OP='DELETE' then to_jsonb(OLD) else to_jsonb(NEW) end;
+  target_org := nullif(row_data->>'organization_id','')::uuid;
+  if TG_TABLE_NAME='organizations' then target_org := (row_data->>'id')::uuid; end if;
+  if target_org is null then return case when TG_OP='DELETE' then OLD else NEW end; end if;
+  target_id := nullif(row_data->>'id','')::uuid;
+  actor := auth.uid();
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+  values(target_org,actor,lower(TG_OP),TG_TABLE_NAME,target_id,jsonb_build_object('source','database-trigger'));
+  return case when TG_OP='DELETE' then OLD else NEW end;
+end $$;
+
+create or replace function public.notify_core_assignment()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid; target_org uuid; notice_title text; notice_body text; item_id uuid;
+begin
+  if TG_TABLE_NAME='tasks' then
+    target_user := NEW.assigned_user_id;
+    notice_title := 'Task assigned'; notice_body := NEW.title;
+  else
+    target_user := NEW.assigned_reviewer_id;
+    notice_title := 'Review requested'; notice_body := NEW.summary;
+  end if;
+  if target_user is null or target_user=auth.uid() then return NEW; end if;
+  target_org := NEW.organization_id;
+  item_id := NEW.id;
+  insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+  values(target_org,target_user,case when TG_TABLE_NAME='tasks' then 'task_assigned' else 'review_requested' end,
+    notice_title,left(notice_body,1000),case when TG_TABLE_NAME='tasks' then 'task' else 'human_review' end,item_id);
+  return NEW;
+end $$;
+
+create trigger organizations_audit after insert or update or delete on public.organizations for each row execute function public.capture_core_audit_event();
+create trigger memberships_audit after insert or update or delete on public.organization_memberships for each row execute function public.capture_core_audit_event();
+create trigger invitations_audit after insert or update or delete on public.organization_invitations for each row execute function public.capture_core_audit_event();
+create trigger cases_audit after insert or update or delete on public.cases for each row execute function public.capture_core_audit_event();
+create trigger tasks_audit after insert or update or delete on public.tasks for each row execute function public.capture_core_audit_event();
+create trigger documents_audit after insert or update or delete on public.documents for each row execute function public.capture_core_audit_event();
+create trigger document_versions_audit after insert or update or delete on public.document_versions for each row execute function public.capture_core_audit_event();
+create trigger reviews_audit after insert or update or delete on public.human_reviews for each row execute function public.capture_core_audit_event();
+create trigger tasks_notify after insert or update of assigned_user_id on public.tasks for each row execute function public.notify_core_assignment();
+create trigger reviews_notify after insert or update of assigned_reviewer_id on public.human_reviews for each row execute function public.notify_core_assignment();
+
+drop trigger if exists invitations_notify on public.organization_invitations;
+create or replace function public.notify_invitation()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid;
+begin
+  select id into target_user from public.profiles where lower(email)=lower(NEW.email) limit 1;
+  if target_user is not null then
+    insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+    values(NEW.organization_id,target_user,'organization_invitation','Organization invitation',
+      'You have been invited to join an organization.','invitation',NEW.id);
+  end if;
+  return NEW;
+end $$;
+create trigger invitations_notify after insert on public.organization_invitations for each row execute function public.notify_invitation();
+
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public,anon,authenticated;
+revoke all on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) from public,anon,authenticated;
+revoke all on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) from public,anon,authenticated;
+grant execute on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) to authenticated;
+grant execute on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) to authenticated;
+create or replace function public.update_assigned_task_status(target_org_id uuid,target_task_id uuid,target_status text)
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $
+declare changed integer;
+begin
+  if target_status not in ('todo','in_progress','blocked','completed') then raise exception 'invalid status' using errcode='22023'; end if;
+  update public.tasks set status=target_status
+  where id=target_task_id and organization_id=target_org_id
+    and public.is_org_member(target_org_id)
+    and (assigned_user_id=auth.uid() or public.has_org_role(target_org_id,array['admin','supervisor','specialist']));
+  get diagnostics changed = row_count;
+  if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
+  return true;
+end $;
+revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
+
+
+alter table public.profiles enable row level security;
+alter table public.organizations enable row level security;
+alter table public.organization_memberships enable row level security;
+alter table public.organization_invitations enable row level security;
+alter table public.cases enable row level security;
+alter table public.tasks enable row level security;
+alter table public.documents enable row level security;
+alter table public.document_versions enable row level security;
+alter table public.human_reviews enable row level security;
+alter table public.audit_events enable row level security;
+alter table public.notifications enable row level security;
+
+create policy profiles_select_self on public.profiles for select to authenticated using (id=auth.uid());
+create policy profiles_select_org_colleagues on public.profiles for select to authenticated using (
+  exists (select 1 from public.organization_memberships peer
+    where peer.user_id=profiles.id and peer.status='active' and public.is_org_member(peer.organization_id))
+);
+create policy profiles_insert_self on public.profiles for insert to authenticated with check (id=auth.uid());
+create policy profiles_update_self on public.profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
+
+create policy organizations_select_member on public.organizations for select to authenticated using (public.is_org_member(id));
+create policy organizations_update_admin on public.organizations for update to authenticated using (public.has_org_role(id,array['admin'])) with check (public.has_org_role(id,array['admin']));
+create policy memberships_select_org on public.organization_memberships for select to authenticated using (public.is_org_member(organization_id));
+create policy memberships_update_admin on public.organization_memberships for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
+create policy invitations_select_admin on public.organization_invitations for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
+create policy invitations_insert_admin on public.organization_invitations for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor']) and invited_by=auth.uid());
+create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin','supervisor'])) with check (public.has_org_role(organization_id,array['admin','supervisor']));
+
+create policy cases_select_member on public.cases for select to authenticated using (public.is_org_member(organization_id));
+create policy cases_insert_member on public.cases for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy cases_update_authorized on public.cases for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_select_member on public.tasks for select to authenticated using (public.is_org_member(organization_id));
+create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_update_authorized on public.tasks for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+
+create policy documents_select_member on public.documents for select to authenticated using (public.is_org_member(organization_id));
+create policy documents_insert_authorized on public.documents for insert to authenticated with check (
+  public.is_org_member(organization_id) and uploaded_by=auth.uid()
+  and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+);
+create policy documents_update_authorized on public.documents for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.is_org_member(organization_id));
+create policy document_versions_select_member on public.document_versions for select to authenticated using (public.is_org_member(organization_id));
+create policy document_versions_insert_authorized on public.document_versions for insert to authenticated with check (
+  public.is_org_member(organization_id) and uploaded_by=auth.uid()
+  and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+);
+
+create policy human_reviews_select_member on public.human_reviews for select to authenticated using (public.is_org_member(organization_id));
+create policy human_reviews_insert_member on public.human_reviews for insert to authenticated with check (
+  public.has_org_role(organization_id,array['admin','supervisor','specialist']) and requested_by=auth.uid()
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id))
+);
+create policy human_reviews_update_reviewer on public.human_reviews for update to authenticated using (
+  public.has_org_role(organization_id,array['admin','supervisor'])
+  or (assigned_reviewer_id=auth.uid() and public.has_org_role(organization_id,array['specialist']))
+) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid() and status <> 'pending'
+  and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id)));
+
+create policy audit_select_leads on public.audit_events for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
+create policy notifications_select_self on public.notifications for select to authenticated using (user_id=auth.uid() and public.is_org_member(organization_id));
+create policy notifications_update_self on public.notifications for update to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid() and public.is_org_member(organization_id));
+
+grant usage on schema public to authenticated;
+grant select,insert on public.profiles to authenticated;
+grant update(full_name,title) on public.profiles to authenticated;
+grant select on public.organizations,public.organization_memberships,public.organization_invitations to authenticated;
+grant update(name,legal_country,primary_industry,enabled_industries,settings) on public.organizations to authenticated;
+grant update(role,status) on public.organization_memberships to authenticated;
+grant insert on public.organization_invitations to authenticated;
+grant update(status) on public.organization_invitations to authenticated;
+grant select,insert on public.cases,public.tasks to authenticated;
+grant update(title,industry,workflow_type,status,priority,assigned_user_id,due_at,jurisdiction,counterparty_name,summary) on public.cases to authenticated;
+grant update(case_id,title,description,status,priority,assigned_user_id,due_at,requires_human_approval) on public.tasks to authenticated;
+grant select on public.documents,public.document_versions to authenticated;
+grant select,insert on public.human_reviews to authenticated;
+grant update(status,decision_rationale,corrected_resolution,reviewed_by,reviewed_at) on public.human_reviews to authenticated;
+grant select on public.audit_events to authenticated;
+grant select on public.notifications to authenticated;
+grant update(read_at) on public.notifications to authenticated;
+revoke insert,update,delete on public.audit_events from authenticated;
+revoke delete on all tables in schema public from anon,authenticated;
+
+revoke all on function public.create_organization(text,text,text,text[]) from public;
+revoke all on function public.create_org_invitation(uuid,text,text,text) from public;
+revoke all on function public.accept_org_invitation(text) from public;
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public;
+grant execute on function public.create_organization(text,text,text,text[]) to authenticated;
+grant execute on function public.create_org_invitation(uuid,text,text,text) to authenticated;
+grant execute on function public.accept_org_invitation(text) to authenticated;
+
+revoke all on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) to authenticated;
+
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values ('expertos-documents','expertos-documents',false,20971520,
+  array['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+on conflict (id) do update set public=false,file_size_limit=20971520;
+
+create policy expertos_storage_read on storage.objects for select to authenticated
+using (bucket_id='expertos-documents' and public.is_org_member((storage.foldername(name))[1]::uuid));
+create policy expertos_storage_insert on storage.objects for insert to authenticated
+with check (bucket_id='expertos-documents'
+  and public.is_org_member((storage.foldername(name))[1]::uuid)
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin','supervisor','specialist']));
+create policy expertos_storage_update on storage.objects for update to authenticated
+using (bucket_id='expertos-documents'
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin','supervisor','specialist']))
+with check (bucket_id='expertos-documents'
+  and public.is_org_member((storage.foldername(name))[1]::uuid));
+create policy expertos_storage_delete on storage.objects for delete to authenticated
+using (bucket_id='expertos-documents'
+  and public.has_org_role((storage.foldername(name))[1]::uuid,array['admin']));
+
+commit;
+ or
+     target_storage_key not like target_org_id::text || '/' || target_document_id::text || '/%' or
      target_media_type not in ('application/pdf','image/png','image/jpeg','text/plain','text/csv',
        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') then
     raise exception 'file rejected' using errcode='22023';
