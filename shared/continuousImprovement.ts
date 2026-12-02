@@ -29,7 +29,7 @@ export interface ImprovementMetrics {
 const rate=(numerator:number,denominator:number):number|null=>denominator?Number((numerator/denominator).toFixed(4)):null;
 export function calculateImprovementMetrics(input:{
   runs:Array<{status?:string;latency_ms?:number|null;output?:{findings?:Array<{severity?:string}>}}>;
-  feedback:Array<{feedback_type?:string}>;
+  feedback:Array<{feedback_type?:string;ai_run_id?:string}>;
   tasks:Array<{status?:string}>;
   evaluation:{correct?:number;total?:number}|null;
 }):ImprovementMetrics{
@@ -39,7 +39,7 @@ export function calculateImprovementMetrics(input:{
   return {
     extractionAccuracy:rate(input.evaluation?.correct??0,evaluations),
     validationErrorRate:rate(runs.filter(r=>r.output?.findings?.some(f=>f.severity==='high'||f.severity==='critical')).length,runs.length),
-    humanCorrectionRate:rate(input.feedback.filter(f=>f.feedback_type==='correction').length,runs.length),
+    humanCorrectionRate:rate(new Set(input.feedback.filter(f=>f.feedback_type==='correction'&&f.ai_run_id).map(f=>f.ai_run_id)).size||input.feedback.filter(f=>f.feedback_type==='correction').length,runs.length),
     escalationRate:rate(runs.filter(r=>r.status==='escalated').length,runs.length),
     taskCompletionRate:rate(input.tasks.filter(t=>t.status==='completed').length,input.tasks.length),
     averageProcessingTimeMs:latencies.length?Math.round(latencies.reduce((a,b)=>a+b,0)/latencies.length):null,
