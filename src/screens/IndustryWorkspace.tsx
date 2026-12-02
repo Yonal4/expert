@@ -39,6 +39,7 @@ export function IndustryWorkspace({orgId,industry,role,cases}:Props){
   finally{setLoading(false);}
  },[orgId,industry]);
  useEffect(()=>{if(eligible.length){setCaseId(v=>eligible.some(c=>c.id===v)?v:eligible[0].id)}else{setCaseId('');setData(null)}},[eligible]);
+ useEffect(()=>{setTaskType(INDUSTRY_MODULES[industry].workflowTypes[0]);setAnalysis(null)},[industry]);
  useEffect(()=>{if(caseId)void refresh(orgId,caseId)},[orgId,industry,caseId,refresh]);
  function setValue(key:string,value:unknown){setDraft((d:Row)=>({...d,[key]:value}))}
  function parsePayload():Row{
