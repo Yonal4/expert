@@ -14,7 +14,7 @@ Google Drive, Google Calendar, Shopify, Slack, Microsoft Outlook, Dropbox, accou
 
 ## Platform setup for Gmail
 
-An EXPERTOS operator configures the Google OAuth client once in the hosting provider's server-side secret manager. Customers do not add client secrets to source code or browser settings. Required values and callback setup are in [Gmail connection setup](./GMAIL.md). Never expose provider client secrets or access/refresh tokens as `VITE_*` variables.
+An EXPERTOS operator configures the Google OAuth client once in the hosting provider's server-side secret manager. Customers do not add client secrets to source code or browser settings. EXPERTOS keeps the marketplace Connect actions disabled until OAuth credentials are configured and the operator sets `GOOGLE_OAUTH_PRODUCTION_APPROVED=true` after required Google verification/security assessment is complete. Required values and callback setup are in [Gmail connection setup](./GMAIL.md). Never expose provider client secrets or access/refresh tokens as `VITE_*` variables.
 
 Google classifies `gmail.metadata` as a restricted scope. Follow Google's current [Gmail scope requirements](https://developers.google.com/workspace/gmail/api/auth/scopes) and [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server), including consent-screen verification and any required security assessment.
 
