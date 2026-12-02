@@ -32,7 +32,7 @@ const fixtureFetch:typeof fetch=async(input,init={})=>{
  if(query.includes('ExpertosCustomers'))return new Response(JSON.stringify({data:{customers:{nodes:[{id:'gid://shopify/Customer/1',createdAt:'2026-12-01T00:00:00Z',state:'ENABLED'}]}}}),{status:200});
  return new Response(JSON.stringify({errors:[{message:'unexpected synthetic GraphQL query'}]}),{status:400});
 };
-const adapter=new ShopifyAdapter({env:name=>({SHOPIFY_CLIENT_ID:clientId,SHOPIFY_CLIENT_SECRET:secret,SHOPIFY_API_VERSION:'2026-10'} as Record<string,string>)[name],fetcher:fixtureFetch});
+const runtimeConfig:Record<string,string>={SHOPIFY_CLIENT_ID:clientId,SHOPIFY_CLIENT_SECRET:secret,SHOPIFY_API_VERSION:'2026-10',INTEGRATIONS_OAUTH_REDIRECT_URI:'https://expertos.example.test/api/v1/integrations/oauth/callback',EXPERTOS_APP_URL:'https://expertos.example.test',INTEGRATION_OAUTH_STATE_SECRET:'synthetic-oauth-state-secret-long-enough',INTEGRATION_CREDENTIALS_KEY:Buffer.alloc(32,4).toString('base64')};\nconst adapter=new ShopifyAdapter({env:name=>runtimeConfig[name],fetcher:fixtureFetch});
 assert.equal(adapter.provider.id,integrationProvider('shopify')?.id);
 assert.equal(adapter.isConfigured(),true);
 const providerData=adapter.validateConnectionInput({storeDomain:'https://acme.myshopify.com'});
@@ -70,5 +70,5 @@ const webhookBody=Buffer.from(JSON.stringify({myshopify_domain:'acme.myshopify.c
 const webhookHmac=crypto.createHmac('sha256',secret).update(webhookBody).digest('base64');
 assert.equal((await adapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':webhookHmac,'x-shopify-webhook-id':'synthetic-delivery-001'},body:webhookBody})).deliveryId,'synthetic-delivery-001');
 await assert.rejects(()=>adapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':'invalid','x-shopify-webhook-id':'synthetic-delivery-001'},body:webhookBody}));
-assert.equal(new ShopifyAdapter({env:()=>undefined,fetcher:fixtureFetch}).isConfigured(),false);
+assert.equal(new ShopifyAdapter({env:()=>undefined,fetcher:fixtureFetch}).isConfigured(),false);\nassert.equal(new ShopifyAdapter({env:name=>name==='SHOPIFY_CLIENT_ID'?clientId:undefined,fetcher:fixtureFetch}).isConfigured(),false,'partial Shopify OAuth configuration must keep Connect disabled');
 console.log('Shopify synthetic OAuth, HMAC, scope, token rotation, account and GraphQL operation tests passed.');
