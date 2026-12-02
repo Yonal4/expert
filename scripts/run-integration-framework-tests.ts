@@ -70,7 +70,7 @@ function googleWorkspaceFetcher(scopes:string[]):typeof fetch{
   return gmailFetcher(input,init);
  };
 }
-const workspaceEnv={GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret'};
+const workspaceEnv={GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret',GOOGLE_OAUTH_PRODUCTION_APPROVED:'true'};
 const driveAdapter=new GoogleWorkspaceAdapter('google-drive',googleWorkspaceFetcher(['openid','email','https://www.googleapis.com/auth/drive.metadata.readonly']),workspaceEnv);
 assert.equal(driveAdapter.isConfigured(),true);
 const driveTokens=await driveAdapter.exchangeCode({code:'synthetic-drive-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/google-drive',requestedScopes:[...driveAdapter.requiredScopes]});
