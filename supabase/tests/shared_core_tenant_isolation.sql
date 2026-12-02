@@ -65,7 +65,7 @@ select set_config('request.jwt.claims',
   '{"sub":"10000000-0000-4000-8000-000000000003","email":"operator-a@example.test","role":"authenticated"}',true);
 set local role authenticated;
 
-do $
+do $$
 declare
   changed_rows integer;
 begin
