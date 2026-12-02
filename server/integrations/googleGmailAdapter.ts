@@ -6,11 +6,11 @@ import {OAuthTokensSchema,NormalizedExternalRecordSchema} from './connectorFrame
 
 const GOOGLE_OPENID='openid';
 const GOOGLE_EMAIL='email';
-const GMAIL_READONLY='https://www.googleapis.com/auth/gmail.readonly';
-const GOOGLE_SCOPES=[GOOGLE_OPENID,GOOGLE_EMAIL,GMAIL_READONLY] as const;
+const GMAIL_METADATA='https://www.googleapis.com/auth/gmail.metadata';
+const GOOGLE_SCOPES=[GOOGLE_OPENID,GOOGLE_EMAIL,GMAIL_METADATA] as const;
 const GoogleTokenResponseSchema=z.object({access_token:z.string().min(1),expires_in:z.number().int().positive(),refresh_token:z.string().min(1).optional(),scope:z.string().optional(),token_type:z.string().optional()}).passthrough();
 const GoogleAccountSchema=z.object({sub:z.string().min(1),email:z.string().email(),email_verified:z.boolean()}).passthrough();
-const GmailProfileSchema=z.object({emailAddress:z.string().email(),messagesTotal:z.number().int().nonnegative(),threadsTotal:z.number().int().nonnegative(),historyId:z.string().min(1)}).passthrough();
+const GmailProfileSchema=z.object({emailAddress:z.string().email(),messagesTotal:z.number().int().nonnegative(),threadsTotal:z.number().int().nonnegative(),historyId:z.string().min(1)}).passthrough();\nconst GmailListSchema=z.object({messages:z.array(z.object({id:z.string().min(1),threadId:z.string().optional()}).passthrough()).default([])}).passthrough();\nconst GmailMessageSchema=z.object({id:z.string().min(1),threadId:z.string().optional(),internalDate:z.string().optional(),payload:z.object({headers:z.array(z.object({name:z.string(),value:z.string()}).passthrough()).default([])}).passthrough().optional()}).passthrough();
 export class GoogleGmailAdapter implements ConnectorAdapter{
  readonly provider=integrationProvider('gmail')!;
  readonly allowedScopes=GOOGLE_SCOPES;
@@ -68,6 +68,19 @@ export class GoogleGmailAdapter implements ConnectorAdapter{
   const response=await this.fetcher('https://gmail.googleapis.com/gmail/v1/users/me/profile',{headers:{Authorization:'Bearer '+tokens.accessToken},signal:AbortSignal.timeout(15000)});
   if(!response.ok)throw Object.assign(new Error('Gmail account connection check failed.'),{status:response.status});
   return GmailProfileSchema.parse(await response.json());
+ }
+ async getRecentMessageMetadata(tokens:OAuthTokens):Promise<Array<{id:string;from:string;subject:string;date:string}>>{
+  const headers={Authorization:'Bearer '+tokens.accessToken},base='https://gmail.googleapis.com/gmail/v1/users/me/messages';
+  const listResponse=await this.fetcher(base+'?maxResults=5&includeSpamTrash=false',{headers,signal:AbortSignal.timeout(15000)});
+  if(!listResponse.ok)throw Object.assign(new Error('Gmail message metadata request failed.'),{status:listResponse.status,retryAfter:listResponse.headers.get('retry-after')??undefined});
+  const listed=GmailListSchema.parse(await listResponse.json());
+  return Promise.all(listed.messages.map(async message=>{
+   const url=new URL(base+'/'+encodeURIComponent(message.id));url.searchParams.set('format','metadata');for(const name of ['From','Subject','Date'])url.searchParams.append('metadataHeaders',name);
+   const response=await this.fetcher(url,{headers,signal:AbortSignal.timeout(15000)});
+   if(!response.ok)throw Object.assign(new Error('Gmail message metadata request failed.'),{status:response.status,retryAfter:response.headers.get('retry-after')??undefined});
+   const parsed=GmailMessageSchema.parse(await response.json()),values=(name:string)=>parsed.payload?.headers.find(header=>header.name.toLowerCase()===name.toLowerCase())?.value??'';
+   return {id:parsed.id,from:values('From'),subject:values('Subject'),date:values('Date')};
+  }));
  }
  async verifyWebhook():Promise<{deliveryId:string}>{throw new Error('Gmail push notifications are not enabled for this adapter.');}
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord{
