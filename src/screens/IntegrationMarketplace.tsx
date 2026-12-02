@@ -1,5 +1,5 @@
 import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {Activity,ArrowUpRight,CheckCircle2,Clock3,LockKeyhole,Plug,RefreshCw,Search,ShieldAlert,Unplug} from 'lucide-react';
+import {Activity,ArrowUpRight,CheckCircle2,Clock3,LockKeyhole,Plug,RefreshCw,Search,ShieldAlert,Unplug,Settings} from 'lucide-react';
 import {platformApi,type Row} from '../services/platformApi';
 type MarketplaceResponse={integrations:Row[];activity:Row[]};
 const categories=[['all','All integrations'],['ai','AI providers'],['trade','Global trade'],['insurance','Insurance'],['medical','Medical'],['finance','Finance'],['productivity','Productivity'],['enterprise','Enterprise']] as const;
@@ -27,7 +27,7 @@ function brand(provider:Row){
 }
 
 function readiness(value:unknown,adapterEnabled:boolean,adapterConfigured:boolean,providerName:string){if(value==='server_provider')return 'Platform-managed service';if(adapterEnabled&&!adapterConfigured)return providerName+' OAuth app credentials required';if(adapterEnabled)return 'OAuth adapter ready';if(value==='partner_setup')return 'Partner setup required';return 'Provider adapter not installed';}
-function connection(value:unknown){if(value==='server_provider')return 'Platform-managed';if(value==='connected')return 'Connected';if(value==='degraded')return 'Needs attention';if(value==='reauthorization_required')return 'Reconnect required';if(value==='disconnected'||value==='revoked')return 'Disconnected';return value==='server_provider'?'Server-side provider':'Not connected';}
+function connection(value:unknown){if(value==='server_provider')return 'Platform-managed';if(value==='connected')return 'Connected';if(value==='degraded'||value==='reauthorization_required')return 'Error';return 'Not connected';}
 export function IntegrationMarketplace({orgId,canManage,onChanged}:{orgId:string;canManage:boolean;onChanged?:()=>void}){
  const popupWindow=useRef<Window|null>(null);const [managedProvider,setManagedProvider]=useState('');
  const [gmailMessages,setGmailMessages]=useState<Array<{id:string;from:string;subject:string;date:string}>>([]),[previewing,setPreviewing]=useState(false);
