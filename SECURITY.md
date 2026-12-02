@@ -5,7 +5,7 @@
 - Auth uses a custom HMAC-signed bearer token and scrypt password hashing in `server/services/auth.ts`.
 - `server/config/env.ts` generates an ephemeral session secret when the configured secret is missing. That makes sessions unstable across restarts and must not be treated as a production configuration.
 - `server/data/store.ts` persists records as a JSON file and uploads under a local data directory. This is unsuitable for multi-instance production.
-- `server.ts` accepts JSON and URL-encoded bodies up to 20 MB and does not show global rate limiting or security headers.
+- `server.ts` accepts JSON and URL-encoded bodies up to 20 MB. Authentication routes now have a 30-request / 15-minute in-process IP limiter. It is not shared across instances and must be replaced with a Redis-backed limiter before multi-instance production. Global security headers remain to be added.
 - The browser API client keeps its bearer token in memory, which avoids browser persistent storage, but bearer tokens remain exposed to script running in the page.
 - The repository has AI prompt-injection detection and structured response checks. These do not replace file scanning, access control, adversarial testing, or human review.
 - No compliance certification is asserted by this document.
