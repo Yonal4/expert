@@ -1,0 +1,7 @@
+# External industry integration architecture
+
+EXPERTOS exposes a typed adapter contract in `server/integrations/industryIntegrationRegistry.ts`. Providers register by industry, declare capabilities, and supply a health check. The authenticated organization integrations endpoint returns `not_configured`, `connected`, or `degraded`; the UI shows those states. A capability is not treated as connected merely because it is listed.
+
+Current adapters are not connected to external products. The catalog describes integration targets: trade document exchange and shipment tracking; insurer policy and claims systems; healthcare eligibility 270/271, claims 837, and remittance 835; bank feeds, ledgers, and jurisdiction-specific tax sources. No customer workflow should assume these services are available. Credentials, provider contracts, sandbox accounts, data-sharing approval, and jurisdiction-specific validation are required before an adapter can register.
+
+New adapters should implement idempotent request handling, tenant-scoped credential lookup, least-privilege scopes, timeouts, retry limits, provider-confirmed outcomes, audit events, and sandbox contract tests. Never mark a filing, payment, claim decision, eligibility response, customs action, or ledger posting complete until the external provider confirms it. Keep provider credentials in a server-side secret store and never in organization-visible settings or browser code.
