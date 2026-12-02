@@ -144,6 +144,10 @@ begin
   values(new.organization_id,new.case_id,new.actor_user_id,'pending',review_summary,
     coalesce(new.output->>'escalation_reason','Review the evidence-linked analysis and deterministic exceptions.'),
     jsonb_build_array(jsonb_build_object('type','industry_ai_run','run_id',new.id,'industry',new.industry)));
+  insert into public.tasks(organization_id,case_id,title,description,status,priority,requires_human_approval,created_by)
+  values(new.organization_id,new.case_id,left('Review '||new.industry||' analysis',240),
+    'Review AI suggestions, evidence references, and deterministic exceptions before advancing this case.',
+    'todo','high',true,new.actor_user_id);
   return new;
 end $$;
 create trigger industry_ai_run_requires_review after insert on public.industry_ai_runs
