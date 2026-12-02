@@ -44,7 +44,7 @@ export class ShopifyAdapter implements ConnectorAdapter {
  readonly supportsPkce=false;
  readonly requiresRefreshToken=true;
  constructor(private readonly config:{env?:(name:string)=>string|undefined;fetcher?:typeof fetch}={}){}
- private getEnv(name:string){return (this.config.env??(key=>process.env[key]))(name)?.trim()??'';}
+ private getEnv(name:string){const readEnv=this.config.env??((key:string)=>process.env[key]);return readEnv(name)?.trim()??'';}
  private get clientId(){return this.getEnv('SHOPIFY_CLIENT_ID');}
  private get clientSecret(){return this.getEnv('SHOPIFY_CLIENT_SECRET');}
  private get apiVersion(){return this.getEnv('SHOPIFY_API_VERSION')||DEFAULT_API_VERSION;}
@@ -73,12 +73,13 @@ export class ShopifyAdapter implements ConnectorAdapter {
   if(!Number.isInteger(timestamp)||Math.abs(now-timestamp)>300)throw new Error('Shopify callback timestamp is expired.');
   if(!query.code)throw new Error('Shopify authorization did not return an authorization code.');
  }
- private async tokenRequest(shop:string,body:Record<string,string>):Promise<OAuthTokens>{
+ private async tokenRequest(shop:string,body:Record<string,string>,fallbackScopes:string[]=[]):Promise<OAuthTokens>{
   const fetcher=this.config.fetcher??fetch;
-  const response=await fetcher('https://'+shop+'/admin/oauth/access_token',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(15000)});
-  const data=await response.json() as Record<string,unknown>;
-  if(!response.ok)throw shopifyError('Shopify token exchange or refresh failed.',response.status);
-  const scopes=typeof data.scope==='string'?data.scope.split(',').map(scope=>scope.trim()).filter(Boolean):[];
+  return retryTransient(async signal=>{
+   const response=await fetcher('https://'+shop+'/admin/oauth/access_token',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body),signal});
+   const data=await response.json() as Record<string,unknown>;
+   if(!response.ok)throw shopifyError('Shopify token exchange or refresh failed.',response.status);
+   const scopes=typeof data.scope==='string'?data.scope.split(',').map(scope=>scope.trim()).filter(Boolean):fallbackScopes;
   const expiresIn=Number(data.expires_in);
   const tokens=OAuthTokensSchema.parse({
    accessToken:data.access_token,
@@ -87,6 +88,7 @@ export class ShopifyAdapter implements ConnectorAdapter {
    scopes
   });
   return tokens;
+  },{maxAttempts:3,timeoutMs:15000,shouldRetry:error=>typeof error==='object'&&error!==null&&'status'in error&&[429,500,502,503,504].includes(Number((error as {status:number}).status))});
  }
  async exchangeCode(input:{code:string;redirectUri:string;providerData?:ProviderData}):Promise<OAuthTokens>{
   const shop=normalizeShopifyDomain(input.providerData?.shop??'');
@@ -94,7 +96,7 @@ export class ShopifyAdapter implements ConnectorAdapter {
  }
  async refreshTokens(input:{refreshToken:string;scopes?:string[];providerData?:ProviderData}):Promise<OAuthTokens>{
   const shop=normalizeShopifyDomain(input.providerData?.shop??'');
-  return this.tokenRequest(shop,{client_id:this.clientId,client_secret:this.clientSecret,grant_type:'refresh_token',refresh_token:input.refreshToken});
+  return this.tokenRequest(shop,{client_id:this.clientId,client_secret:this.clientSecret,grant_type:'refresh_token',refresh_token:input.refreshToken},input.scopes??[]);
  }
  async getAccount(tokens:OAuthTokens,providerData?:ProviderData):Promise<{accountId:string}>{
   const shop=normalizeShopifyDomain(providerData?.shop??'');
