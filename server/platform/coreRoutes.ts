@@ -725,7 +725,7 @@ router.post('/organizations/:orgId/improvement/feedback',authRequired,handle(asy
   const suggestedValue=field.extracted_value;
   const correctedValue=input.feedbackType==='suggestion_approved'?suggestedValue:input.correctedValue;
   const snapshot=run.request_snapshot&&typeof run.request_snapshot==='object'?run.request_snapshot as JsonObject:{};
-  const evaluationInput={...snapshot,caseId:input.caseId,taskType:String(run.task_type),jurisdiction:run.jurisdiction??null};
+  const evaluationInput:JsonObject={...snapshot,caseId:input.caseId,taskType:String(run.task_type),jurisdiction:run.jurisdiction??null};
   if(!Array.isArray(evaluationInput.documents)||!evaluationInput.documents.length)throw new HttpError(409,'This AI run predates evaluation input retention and cannot be used for a regression case.');
   if(JSON.stringify(evaluationInput).length>90000)throw new HttpError(413,'The evaluation snapshot is too large.');
   const created=await rest('improvement_feedback?select=id,organization_id,case_id,task_id,ai_run_id,industry,workflow_type,field_key,feedback_type,status,created_at',ctx,'POST',{
@@ -812,7 +812,7 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
   const baselineErrorRate=count?baselineErrors/count:0,candidateErrorRate=count?candidateErrors/count:0;
   const status=count<5?'insufficient_cases':candidateCorrect>=baselineCorrect&&candidateErrorRate<=baselineErrorRate?'passed':'failed';
   const metrics={...accuracy,caseCount:count,baselineCorrect,candidateCorrect,baselineValidationErrorRate:baselineErrorRate,candidateValidationErrorRate:candidateErrorRate,
-    baselineEscalationRate:count?baselineEscalated/count:null,candidateEscalationRate:count?candidateEscalated/count:null,
+    baselineEscalationRate:count?baseEscalated/count:null,candidateEscalationRate:count?candidateEscalated/count:null,
     baselineAverageProcessingTimeMs:count?Math.round(baselineLatency/count):null,candidateAverageProcessingTimeMs:count?Math.round(candidateLatency/count):null,
     inputTokens,outputTokens,caseResults,releaseRule:'At least 5 approved cases, no lower exact-field accuracy, and no higher validation/cannot-determine rate.'};
   const saved=await rest('improvement_evaluation_runs?select=id,industry,status,metrics,case_count,created_at',ctx,'POST',{
