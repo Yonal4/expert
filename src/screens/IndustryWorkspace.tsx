@@ -1,5 +1,5 @@
 import React,{useCallback,useEffect,useMemo,useState} from 'react';
-import {INDUSTRY_MODULES,type IndustryFact} from '../../shared/industryDomains';
+import {INDUSTRY_MODULES} from '../../shared/industryDomains';
 import {platformApi,type Industry,type Role,type Row} from '../services/platformApi';
 
 type Props={orgId:string;industry:Industry;role:Role;cases:Row[]};
@@ -64,7 +64,7 @@ export function IndustryWorkspace({orgId,industry,role,cases}:Props){
   const selected=(data?.documents??[]).filter(d=>d.scanStatus==='clean'&&sourceText[d.id]?.trim());
   if(!selected.length){setError('Add source text for at least one clean document.');return}
   await run(async()=>{
-   const payload=parsePayload();
+   parsePayload();
    const result=await platformApi.analyzeIndustry(orgId,industry,caseId,{jurisdiction,taskType,
     userPrompt:'Perform the selected domain workflow. Keep every claim tied to evidence. Report missing information and exceptions. Do not decide regulated outcomes.',
     documents:selected.map(d=>({documentId:d.id,classification:sourceType[d.id]??docsFor[industry][0],contentText:sourceText[d.id]}))});
@@ -117,7 +117,7 @@ export function IndustryWorkspace({orgId,industry,role,cases}:Props){
    </section>
    <section className="pc-card"><h3>Human review and shared tasks</h3><div className="iw-documents">{data.reviews.map(r=><article key={r.id}><strong>{r.summary}</strong><small>{pretty(r.status)} · {r.requestedAt?new Date(r.requestedAt).toLocaleString():''}</small></article>)}{!data.reviews.length&&<p className="pc-muted">No review record for this case yet.</p>}{data.sharedTasks.map(t=><article key={t.id}><strong>{t.title}</strong><small>{pretty(t.status)} · {pretty(t.priority)} · human approval required</small></article>)}</div></section>
    <section className="pc-card"><h3>Approved knowledge · exact jurisdiction</h3><p>Only organization-owned sources matching the selected jurisdiction are provided to AI. No country fallback is used.</p>
-    {canManage&&<form className="iw-form" onSubmit={addKnowledge}><label>Source jurisdiction<input required value={jurisdiction} onChange={e=>void loadKnowledge(e.target.value)}/></label><label>Title<input required maxLength={200} value={knowledgeDraft.title} onChange={e=>setKnowledgeDraft({...knowledgeDraft,title:e.target.value})}/></label><label>Source reference<input required maxLength={500} value={knowledgeDraft.sourceReference} onChange={e=>setKnowledgeDraft({...knowledgeDraft,sourceReference:e.target.value})}/></label><label>Approved procedure or rule text<textarea required maxLength={30000} rows={4} value={knowledgeDraft.content} onChange={e=>setKnowledgeDraft({...knowledgeDraft,content:e.target.value})}/></label><button className="pc-secondary" disabled={busy}>Submit knowledge for approval</button></form>}
+    {canManage&&<form className="iw-form" onSubmit={addKnowledge}><label>Source jurisdiction<input required value={jurisdiction} onChange={e=>setJurisdiction(e.target.value)}/></label><label>Title<input required maxLength={200} value={knowledgeDraft.title} onChange={e=>setKnowledgeDraft({...knowledgeDraft,title:e.target.value})}/></label><label>Source reference<input required maxLength={500} value={knowledgeDraft.sourceReference} onChange={e=>setKnowledgeDraft({...knowledgeDraft,sourceReference:e.target.value})}/></label><label>Approved procedure or rule text<textarea required maxLength={30000} rows={4} value={knowledgeDraft.content} onChange={e=>setKnowledgeDraft({...knowledgeDraft,content:e.target.value})}/></label><button className="pc-secondary" disabled={busy}>Submit knowledge for approval</button></form>}
     <div className="iw-documents">{knowledge.map(k=><article key={k.id}><div><strong>{k.title}</strong><small>{k.jurisdiction} · {k.sourceReference} · {pretty(k.status)} · v{k.version}</small></div>{canManage&&k.status==='pending'&&<button onClick={()=>void changeKnowledge(k.id,'approved')}>Approve source</button>}</article>)}{!knowledge.length&&<p className="pc-muted">No knowledge sources match this exact jurisdiction.</p>}</div>
    </section>
   </>}
