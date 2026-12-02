@@ -12,7 +12,7 @@ Evaluation cases retain the original workflow input snapshot inside the same org
 
 Draft versions are scoped to an organization and industry and store the system prompt plus a JSON domain configuration. Drafts do not change production behavior. Industry analysis uses the organization’s active version when one exists and otherwise uses the platform default. Safety instructions are appended after tenant-authored prompt/configuration content.
 
-Version records are kept when retired. Release is a database RPC restricted to organization admins. It requires a passing evaluation run for the same draft and industry. At least five approved evaluation cases must exist; the candidate must not lower exact-field accuracy or increase validation/cannot-determine errors compared with the active version. Each release records approver, rationale, previous version, and evaluation. An admin can explicitly roll back to a previously released version; rollback is also audited. A single correction cannot satisfy the minimum evaluation sample requirement.
+Version records are kept when retired. Release is a database RPC restricted to organization admins. It requires a passing evaluation run for the same draft and industry. Evaluation rows can only be inserted by the server using `SUPABASE_SERVICE_ROLE_KEY`; direct inserts by signed-in users are revoked. The release RPC also requires the `server_verified` marker. Existing evaluation rows from before this hardening migration remain unverified and must be rerun before release. At least five approved evaluation cases must exist; the candidate must not lower exact-field accuracy or increase validation/cannot-determine errors compared with the active version. Each release records approver, rationale, previous version, and evaluation. An admin can explicitly roll back to a previously released version; rollback is also audited. A single correction cannot satisfy the minimum evaluation sample requirement.
 
 ## Evaluation behavior
 
@@ -48,7 +48,7 @@ Request payloads are validated with strict Zod schemas. Database policies enforc
 
 ## Testing
 
-`scripts/run-continuous-improvement-tests.ts` uses synthetic values to test strict feedback/prompt schemas, approval rationale requirements, empty evaluation handling, dashboard metric calculations, and old/new comparison. CI also applies the PostgreSQL migration and runs the existing tenant-isolation suite.
+`scripts/run-continuous-improvement-tests.ts` uses synthetic values to test strict feedback/prompt schemas, approval rationale requirements, empty evaluation handling, dashboard metric calculations, and old/new comparison. CI also applies all PostgreSQL migrations and runs the tenant-isolation suite. The security test verifies authenticated users cannot directly insert evaluation-run rows.
 
 ## Limitations and data handling
 

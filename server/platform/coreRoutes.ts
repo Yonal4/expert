@@ -24,6 +24,7 @@ function env(name: string): string {
 }
 function supabaseUrl(): string { return env('SUPABASE_URL'); }
 function anonKey(): string { return env('SUPABASE_ANON_KEY'); }
+function serviceRoleKey(): string { return env('SUPABASE_SERVICE_ROLE_KEY'); }
 
 function bodyObject(value: unknown): JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'A JSON object is required.');
@@ -743,8 +744,14 @@ router.patch('/organizations/:orgId/improvement/feedback/:feedbackId',authRequir
   const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
   const feedbackId=uuid(req.params.feedbackId,'Feedback ID');
   const parsed=FeedbackReviewSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Feedback review is invalid.');
+  const pendingRows=await rest('improvement_feedback?select=feedback_type,corrected_value,suggested_value&organization_id=eq.'+org+'&id=eq.'+feedbackId+'&status=eq.submitted&limit=1',ctx);
+  if(!Array.isArray(pendingRows)||!pendingRows.length)throw new HttpError(404,'Pending feedback not found in this organization.');
+  const pending=pendingRows[0] as JsonObject;
+  const createsCase=parsed.data.status==='approved'
+    &&(['correction','suggestion_approved'].includes(String(pending.feedback_type)))
+    &&(pending.corrected_value!==null||pending.feedback_type==='suggestion_approved');
   const result=await rpc('review_improvement_feedback',ctx,{target_org_id:org,target_feedback_id:feedbackId,target_status:parsed.data.status,target_notes:parsed.data.reviewNotes});
-  res.json({feedbackId:uuid(result,'Feedback ID'),status:parsed.data.status,evaluationCaseCreated:parsed.data.status==='approved'});
+  res.json({feedbackId:uuid(result,'Feedback ID'),status:parsed.data.status,evaluationCaseCreated:createsCase});
 }));
 router.post('/organizations/:orgId/improvement/prompts',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
@@ -760,6 +767,7 @@ router.post('/organizations/:orgId/improvement/prompts',authRequired,handle(asyn
 }));
 router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
+  const evaluationServiceKey=serviceRoleKey();
   const parsed=EvaluationRequestSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Evaluation request is invalid.');
   const {industry,promptVersionId}=parsed.data;
   const candidates=await rest('improvement_prompt_versions?select=id,industry,version,system_prompt,domain_config,status&organization_id=eq.'+org+'&id=eq.'+promptVersionId+'&limit=1',ctx);
@@ -817,10 +825,10 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
     baselineEscalationRate:count?baseEscalated/count:null,candidateEscalationRate:count?candidateEscalated/count:null,
     baselineAverageProcessingTimeMs:count?Math.round(baselineLatency/count):null,candidateAverageProcessingTimeMs:count?Math.round(candidateLatency/count):null,
     inputTokens,outputTokens,caseResults,releaseRule:'At least 5 approved cases, no lower exact-field accuracy, and no higher validation/cannot-determine rate.'};
-  const saved=await rest('improvement_evaluation_runs?select=id,industry,status,metrics,case_count,created_at',ctx,'POST',{
+  const saved=await supabase('/rest/v1/improvement_evaluation_runs?select=id,industry,status,metrics,case_count,created_at',evaluationServiceKey,{method:'POST',headers:{Prefer:'return=representation'},body:JSON.stringify({
     organization_id:org,industry,baseline_prompt_version_id:baseline?.id??null,candidate_prompt_version_id:promptVersionId,
-    status,metrics,case_count:count,created_by:ctx.user.id
-  },'return=representation');
+    status,metrics,case_count:count,created_by:ctx.user.id,server_verified:true
+  })});
   if(!Array.isArray(saved)||!saved.length)throw new HttpError(503,'Evaluation report could not be saved.');
   res.status(201).json({evaluationRun:saved[0]});
 }));
