@@ -438,7 +438,7 @@ begin
   get diagnostics changed = row_count;
   if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
   return true;
-$$;
+end $$;
 revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
 
