@@ -432,10 +432,10 @@ router.delete('/organizations/:orgId/integrations/:providerId',authRequired,hand
   const accountRef=String(connection.external_account_ref??'').trim().toLowerCase();
   const related=accountRef?await rest('integration_connections?select=provider_id,external_account_ref&organization_id=eq.'+org+'&provider_id=in.('+googleProviderIds.join(',')+')&status=in.(connected,degraded,reauthorization_required)',ctx):[];
   const affected=Array.isArray(related)?(related as JsonObject[]).filter(row=>String(row.external_account_ref??'').trim().toLowerCase()===accountRef).map(row=>String(row.provider_id)):[];if(!affected.includes(providerId))affected.push(providerId);
-  for(const affectedProvider of affected){const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:affectedProvider});if(disconnected!==true)throw new HttpError(409,'Google access was revoked, but local connection cleanup was not confirmed for every Google service.');}
+  for(const affectedProvider of affected){const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:affectedProvider,p_remote_revocation_confirmed:true});if(disconnected!==true)throw new HttpError(409,'Google access was revoked, but local connection cleanup was not confirmed for every Google service.');}
   res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true,affectedProviders:affected});return;
  }
- const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId});
+ const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId,p_remote_revocation_confirmed:true});
  if(disconnected!==true)throw new HttpError(409,'Provider access was revoked, but local connection cleanup was not confirmed.');
  res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true});
 }));
