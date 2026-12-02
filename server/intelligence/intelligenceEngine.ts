@@ -8,6 +8,8 @@ import {
 } from '../../shared/intelligenceContract';
 import { ENV_CONFIG } from '../config/env';
 import { INDUSTRY_EXPERT_CONFIGS } from './industryConfigs';
+import { INDUSTRY_MODULES } from '../../shared/industryDomains';
+import { fromContractIndustry } from '../../shared/intelligenceContract';
 
 export interface IntelligenceDocumentInput {
   id: string;
@@ -388,7 +390,7 @@ export async function runSharedIntelligencePipeline(
     model: config.recommendedModel,
     contents: prompt,
     config: {
-      systemInstruction: config.systemPrompt,
+      systemInstruction: config.systemPrompt + '\n\nDOMAIN SAFETY REQUIREMENTS:\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].aiInstruction + '\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].jurisdictionRule + '\nIf jurisdiction is null or UNSPECIFIED, do not give jurisdiction-specific rules or recommendations; state that they cannot be determined from the provided context. All industry analysis is advisory and requires a human reviewer.',
       responseMimeType: 'application/json',
       responseSchema: COMMON_OUTPUT_RESPONSE_SCHEMA,
       thinkingConfig: {
