@@ -52,6 +52,7 @@ class PlatformApi {
   async invitations(orgId:string){return this.request<{invitations:Row[]}>(`/organizations/${orgId}/invitations`);}
   async invite(orgId:string,input:{email:string;role:Role}){return this.request<{invitation:Row;acceptanceToken:string}>(`/organizations/${orgId}/invitations`,{method:'POST',body:JSON.stringify(input)});}
   async acceptInvitation(token:string){return this.request(`/invitations/accept`,{method:'POST',body:JSON.stringify({token})});}
+  async revokeInvitation(orgId:string,id:string){return this.request(`/organizations/${orgId}/invitations/${id}`,{method:'PATCH',body:JSON.stringify({status:'revoked'})});}
   async changeRole(orgId:string,membershipId:string,role:Role){return this.request(`/organizations/${orgId}/members/${membershipId}`,{method:'PATCH',body:JSON.stringify({role})});}
   async cases(orgId:string){return this.request<{cases:Row[]}>(`/organizations/${orgId}/cases`);}
   async createCase(orgId:string,input:Row){return this.request<{caseRecord:Row}>(`/organizations/${orgId}/cases`,{method:'POST',body:JSON.stringify(input)});}
@@ -66,6 +67,7 @@ class PlatformApi {
       method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':file.name,'X-File-Media-Type':file.type},body:file
     });
   }
+  async uploadVersion(orgId:string,id:string,file:File){return this.request(`/organizations/${orgId}/documents/${id}/versions`,{method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':file.name,'X-File-Media-Type':file.type},body:file});}
   async documentAccess(orgId:string,id:string){return this.request<{url:string;expiresInSeconds:number}>(`/organizations/${orgId}/documents/${id}/access`);}
   async reviews(orgId:string){return this.request<{reviews:Row[]}>(`/organizations/${orgId}/reviews`);}
   async createReview(orgId:string,input:Row){return this.request<{review:Row}>(`/organizations/${orgId}/reviews`,{method:'POST',body:JSON.stringify(input)});}
