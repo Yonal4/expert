@@ -8,7 +8,7 @@ const date=(value:unknown)=>value?new Date(String(value)).toLocaleString():'Neve
 function readiness(value:unknown,adapterEnabled:boolean,adapterConfigured:boolean){if(value==='server_provider')return 'Platform-managed service';if(adapterEnabled&&!adapterConfigured)return 'Google OAuth app credentials required';if(adapterEnabled)return 'OAuth adapter ready';if(value==='partner_setup')return 'Partner setup required';return 'Provider adapter not installed';}
 function connection(value:unknown){if(value==='server_provider')return 'Platform-managed';if(value==='connected')return 'Connected';if(value==='degraded')return 'Needs attention';if(value==='reauthorization_required')return 'Reconnect required';if(value==='disconnected'||value==='revoked')return 'Disconnected';return value==='server_provider'?'Server-side provider':'Not connected';}
 export function IntegrationMarketplace({orgId,canManage,onChanged}:{orgId:string;canManage:boolean;onChanged?:()=>void}){
- const popupWindow=useRef<Window|null>(null);;
+ const popupWindow=useRef<Window|null>(null);
  const [gmailMessages,setGmailMessages]=useState<Array<{id:string;from:string;subject:string;date:string}>>([]),[previewing,setPreviewing]=useState(false);
  const [data,setData]=useState<MarketplaceResponse>({integrations:[],activity:[]}),[query,setQuery]=useState(''),[category,setCategory]=useState<string>('all'),[loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
  async function load(){setLoading(true);setError('');try{setData(await platformApi.integrations(orgId));}catch(e){setError(e instanceof Error?e.message:'Could not load integrations.');}finally{setLoading(false);}}
