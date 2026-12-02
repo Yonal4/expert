@@ -74,6 +74,12 @@ class PlatformApi {
   async decideReview(orgId:string,id:string,input:Row){return this.request<{review:Row}>(`/organizations/${orgId}/reviews/${id}`,{method:'PATCH',body:JSON.stringify(input)});}
   async notifications(orgId:string){return this.request<{notifications:Row[]}>(`/organizations/${orgId}/notifications`);}
   async markNotificationRead(orgId:string,id:string,read:boolean){return this.request(`/organizations/${orgId}/notifications/${id}`,{method:'PATCH',body:JSON.stringify({read})});}
+  async industryCase(orgId:string,industry:Industry,caseId:string){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/cases/${caseId}`);}
+  async saveIndustryWorkflow(orgId:string,industry:Industry,caseId:string,input:Row){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/cases/${caseId}`,{method:'PUT',body:JSON.stringify(input)});}
+  async analyzeIndustry(orgId:string,industry:Industry,caseId:string,input:Row){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/cases/${caseId}/analyze`,{method:'POST',body:JSON.stringify(input)});}
+  async industryKnowledge(orgId:string,industry:Industry,jurisdiction:string){const query=new URLSearchParams({jurisdiction});return this.request<Row>(`/organizations/${orgId}/industries/${industry}/knowledge?${query}`);}
+  async createIndustryKnowledge(orgId:string,industry:Industry,input:Row){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/knowledge`,{method:'POST',body:JSON.stringify(input)});}
+  async updateIndustryKnowledge(orgId:string,industry:Industry,id:string,status:'approved'|'retired'){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/knowledge/${id}`,{method:'PATCH',body:JSON.stringify({status})});}
   async audit(orgId:string){return this.request<{events:Row[]}>(`/organizations/${orgId}/audit-events`);}
   async signOut(){this.setToken(null);}
 }
