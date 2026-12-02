@@ -30,6 +30,7 @@ export function ImprovementWorkspace({orgId,role}:{orgId:string;role:Role}){
  const feedback=Array.isArray(data?.feedback)?data.feedback as Row[]:[];
  const prompts=Array.isArray(data?.promptVersions)?data.promptVersions as Row[]:[];
  const evaluations=Array.isArray(data?.evaluationRuns)?data.evaluationRuns as Row[]:[];
+ const evaluationCases=Array.isArray(data?.evaluationCases)?data.evaluationCases as Row[]:[];
  const approvals=Array.isArray(data?.releaseApprovals)?data.releaseApprovals as Row[]:[];
  const metrics=(data?.metricsByIndustry??{}) as Record<string,Row>;
  const action=async(fn:()=>Promise<unknown>,message:string)=>{
@@ -92,6 +93,7 @@ export function ImprovementWorkspace({orgId,role}:{orgId:string;role:Role}){
    </article>)}{!feedback.length&&<Empty>No employee feedback has been submitted.</Empty>}</div>
    {canReview&&<label className="ci-review-note">Supervisor review note<input maxLength={2000} value={reviewNotes} onChange={e=>setReviewNotes(e.target.value)}/></label>}
   </section>
+  <section className="pc-card"><h2>Approved evaluation cases</h2><p>Only human-approved corrections and approved suggestions appear here. Each case is scoped to this organization and industry.</p><DataTable rows={evaluationCases} columns={['industry','workflowType','fieldKey','approvedBy','createdAt']}/></section>
   <section className="pc-card"><h2>Prompt and domain configuration versions</h2><p>Drafts stay inactive until they pass regression evaluation and an organization admin approves release. Versions are retained so an earlier release can be restored.</p>
    {canReview&&<form className="ci-form" onSubmit={createPrompt}>
     <label>Industry<select value={promptIndustry} onChange={e=>setPromptIndustry(e.target.value as Industry)}>{industries.map(i=><option key={i} value={i}>{labels[i]}</option>)}</select></label>
