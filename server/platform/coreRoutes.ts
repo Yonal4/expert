@@ -281,13 +281,13 @@ router.get('/organizations/:orgId/workspaces', authRequired, handle(async (req, 
 router.get('/organizations/:orgId/integrations',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req),role=await loadMembership(ctx,org);
  const [connections,syncRuns,activity]=await Promise.all([
-  rest('integration_connections?select=id,provider_id,status,granted_scopes,connected_at,last_sync_at,last_successful_sync_at,last_error_code,last_error_at,external_account_ref&organization_id=eq.'+org+'&order=updated_at.desc&limit=100',ctx),
+  rest('integration_connections?select=id,provider_id,status,granted_scopes,connected_by,connected_at,last_sync_at,last_successful_sync_at,last_error_code,last_error_at,external_account_ref&organization_id=eq.'+org+'&order=updated_at.desc&limit=100',ctx),
   rest('integration_sync_runs?select=id,provider_id,status,started_at,finished_at,records_seen,records_created,records_updated,records_skipped,error_code&organization_id=eq.'+org+'&order=started_at.desc&limit=100',ctx),
   (role==='admin'||role==='supervisor'?rest('integration_activity_logs?select=id,provider_id,action,outcome,summary,metadata,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=50',ctx):Promise.resolve([]))
  ]);
  const byProvider=new Map<string,JsonObject>();if(Array.isArray(connections))for(const row of connections as JsonObject[])byProvider.set(String(row.provider_id),row);
  const latestSync=new Map<string,JsonObject>();if(Array.isArray(syncRuns))for(const row of syncRuns as JsonObject[])if(!latestSync.has(String(row.provider_id)))latestSync.set(String(row.provider_id),row);
- const integrations=INTEGRATION_CATALOG.map(provider=>{const connection=byProvider.get(provider.id),sync=latestSync.get(provider.id);return {...provider,state:connection?.status??'not_connected',connectionId:connection?.id??null,grantedScopes:connection?.granted_scopes??[],connectedAt:connection?.connected_at??null,lastSyncAt:connection?.last_sync_at??null,lastSuccessfulSyncAt:connection?.last_successful_sync_at??null,lastErrorCode:connection?.last_error_code??null,lastErrorAt:connection?.last_error_at??null,lastSync:sync??null,externalAccountRef:connection?.external_account_ref??null,adapterEnabled:Boolean(connectorRegistry.get(provider.id)),adapterConfigured:connectorRegistry.get(provider.id)?.isConfigured?connectorRegistry.get(provider.id)?.isConfigured():Boolean(connectorRegistry.get(provider.id))};});
+ const integrations=INTEGRATION_CATALOG.map(provider=>{const connection=byProvider.get(provider.id),sync=latestSync.get(provider.id);return {...provider,state:connection?.status??'not_connected',connectionId:connection?.id??null,grantedScopes:connection?.granted_scopes??[],connectedAt:connection?.connected_at??null,lastSyncAt:connection?.last_sync_at??null,lastSuccessfulSyncAt:connection?.last_successful_sync_at??null,lastErrorCode:connection?.last_error_code??null,lastErrorAt:connection?.last_error_at??null,lastSync:sync??null,externalAccountRef:connection?.external_account_ref??null,adapterEnabled:Boolean(connectorRegistry.get(provider.id)),adapterConfigured:connectorRegistry.get(provider.id)?.isConfigured?connectorRegistry.get(provider.id)?.isConfigured():Boolean(connectorRegistry.get(provider.id)),accountVerificationEnabled:Boolean(connectorRegistry.get(provider.id)?.getAccount),connectedByMe:connection?.connected_by===ctx.user.id};});
  res.json({integrations,connections:Array.isArray(connections)?connections:[],activity:Array.isArray(activity)?activity:[]});
 }));
 router.post('/organizations/:orgId/integrations/:providerId/connect',authRequired,handle(async(req,res,ctx)=>{
@@ -322,8 +322,9 @@ function sendOAuthPopup(res:Response,providerValue:string,success:boolean):void{
 router.get('/organizations/:orgId/integrations/:providerId/account',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req);await loadMembership(ctx,org);const providerId=text(req.params.providerId,'Provider ID',2,80),provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');
  const adapter=connectorRegistry.get(providerId);if(!adapter?.getAccount)throw new HttpError(501,'Account verification is not available for this provider.');
- const rows=await rest('integration_connections?select=id,status,granted_scopes,external_account_ref&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
+ const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes,external_account_ref&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
  if(!Array.isArray(rows)||!rows.length||(rows[0] as JsonObject).status!=='connected')throw new HttpError(404,'This provider is not connected to the organization.');
+ const connectionOwner=(rows[0] as JsonObject).connected_by;if(connectionOwner!==ctx.user.id)throw new HttpError(403,'Only the user who authorized this account may verify it.');
  const connection=rows[0] as JsonObject,credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token,token_expires_at&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
  if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted provider credentials are unavailable.');
  const record=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
@@ -333,6 +334,21 @@ router.get('/organizations/:orgId/integrations/:providerId/account',authRequired
  }});
  try{const account=await adapter.getAccount(fresh);res.json({status:'connected',account:{email:account.email??connection.external_account_ref??null}});}
  catch(error){if(typeof error==='object'&&error!==null&&'status'in error&&Number((error as {status:unknown}).status)===401){await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connection.id,{status:'reauthorization_required',last_error_code:'provider_unauthorized',last_error_at:new Date().toISOString()},'PATCH','return=minimal');throw new HttpError(409,'Google authorization has expired or was revoked. Reconnect this account.');}throw error;}
+}));
+router.get('/organizations/:orgId/integrations/gmail/messages',authRequired,handle(async(req,res,ctx)=>{
+ const org=orgId(req);await loadMembership(ctx,org);
+ const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes&organization_id=eq.'+org+'&provider_id=eq.gmail&limit=1',ctx);
+ if(!Array.isArray(rows)||!rows.length||(rows[0] as JsonObject).status!=='connected')throw new HttpError(404,'Gmail is not connected to this organization.');
+ const connection=rows[0] as JsonObject;if(connection.connected_by!==ctx.user.id)throw new HttpError(403,'Only the user who authorized Gmail may preview its messages.');
+ const credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token,token_expires_at&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
+ if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted Gmail credentials are unavailable.');
+ const stored=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
+ const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(stored.encrypted_access_token)),key),refreshToken:stored.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(stored.encrypted_refresh_token)),key):undefined,expiresAt:stored.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter:googleGmailAdapter,persist:async next=>{
+  await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
+ }});
+ const messages=await googleGmailAdapter.getRecentMessageMetadata(fresh);
+ res.json({messages,contentIncluded:false,storedInExpertos:false});
 }));
 router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
  const rawProvider=String(req.params.providerId??'unknown');
