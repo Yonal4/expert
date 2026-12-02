@@ -1,0 +1,33 @@
+export interface IndustryReportInput {
+  organizationName:string;industry:string;caseRecord:Record<string,unknown>;workflow:Record<string,unknown>|null;
+  documents:Record<string,unknown>[];runs:Record<string,unknown>[];reviews:Record<string,unknown>[];tasks:Record<string,unknown>[];
+}
+const esc=(v:unknown)=>String(v??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
+const label=(v:unknown)=>esc(v).replaceAll('_',' ');
+const list=(v:unknown,render:(x:any)=>string)=>Array.isArray(v)&&v.length?'<ul>'+v.map(render).join('')+'</ul>':'<p class="muted">None recorded.</p>';
+export function buildIndustryReportHtml(input:IndustryReportInput):string {
+ const c=input.caseRecord,w=input.workflow||{},latest=input.runs[0] as any,output=latest?.output as any;
+ const stamp=new Date().toISOString();
+ const overview={Industry:input.industry,Status:c.status,Priority:c.priority,Jurisdiction:c.jurisdiction,Workflow:w.workflowStage,Counterparty:c.counterpartyName};
+ const overviewHtml=Object.entries(overview).map(([k,v])=>'<div class="item"><strong>'+esc(k)+'</strong>'+label(v)+'</div>').join('');
+ const workflowHtml=Object.entries(w).filter(([k])=>!['id','organizationId','caseId','createdAt','updatedAt','updatedBy'].includes(k)).map(([k,v])=>'<div class="item"><strong>'+label(k)+'</strong>'+esc(Array.isArray(v)||typeof v==='object'?JSON.stringify(v):v)+'</div>').join('');
+ const docRows=input.documents.map((d:any)=>'<tr><td>'+esc(d.fileName)+'</td><td>'+label(d.mediaType)+'</td><td>'+label(d.scanStatus)+'</td><td>'+label(d.extractionStatus)+'</td><td>'+esc(d.currentVersion)+'</td></tr>').join('');
+ const fields=list(output?.extractedFields,(f:any)=>'<li><strong>'+esc(f.fieldName)+':</strong> '+esc(f.extractedValue)+' <span class="evidence">— '+esc(f.sourceDocument)+', '+esc(f.pageOrSection)+': “'+esc(f.evidenceText)+'”</span></li>');
+ const findings=list(output?.findings,(f:any)=>'<li class="finding"><strong>'+label(f.severity)+':</strong> '+esc(f.description)+'<div class="evidence">'+esc(f.evidence)+' · Next step: '+esc(f.recommendedNextStep)+'</div></li>');
+ const missing=list(output?.missingInformation,(x:any)=>'<li>'+esc(x)+'</li>'),actions=list(output?.recommendedActions,(x:any)=>'<li>'+esc(x)+'</li>');
+ const reviews=input.reviews.map((r:any)=>'<div class="item"><strong>Review · '+label(r.status)+'</strong>'+esc(r.summary)+'<div class="evidence">Decision: '+esc(r.decisionRationale||'Pending')+(r.correctedResolution?' · Correction: '+esc(r.correctedResolution):'')+'</div></div>').join('')||'<p class="muted">No reviews recorded.</p>';
+ const tasks=input.tasks.map((t:any)=>'<tr><td>'+esc(t.title)+'</td><td>'+label(t.status)+'</td><td>'+label(t.priority)+'</td><td>'+esc(t.assignedUserId||'Unassigned')+'</td></tr>').join('');
+ return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>'+esc(input.industry)+' report · '+esc(c.referenceCode)+'</title><style>'+
+ ':root{font:15px/1.55 Arial,sans-serif;color:#172d37}body{margin:0;background:#f3f7f7}.page{max-width:920px;margin:32px auto;background:#fff;padding:44px 52px;box-shadow:0 4px 24px #163a4618}header{border-bottom:3px solid #117c78;padding-bottom:20px;margin-bottom:28px}.brand{color:#117c78;font-size:12px;font-weight:bold;letter-spacing:.14em}h1{font-size:30px;margin:10px 0 3px}h2{font-size:18px;border-bottom:1px solid #d8e3e4;padding-bottom:8px;margin:30px 0 10px}h3{font-size:15px;margin-bottom:5px}.meta,.evidence{color:#557078}.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.item{background:#f4f8f8;border-radius:8px;padding:12px;margin:8px 0}.item strong{display:block;color:#557078;font-size:11px;text-transform:uppercase}.finding{border-left:3px solid #c18024;background:#fff9ed;padding:10px 14px;margin:9px 0}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:9px;border-bottom:1px solid #e1e9e9;vertical-align:top}th{font-size:11px;text-transform:uppercase;color:#557078}footer{border-top:1px solid #d8e3e4;margin-top:38px;padding-top:14px;color:#63777d;font-size:12px}.muted{color:#73878b}.actions{position:sticky;top:0;background:#117c78;padding:10px;text-align:center}.actions button{border:0;border-radius:6px;padding:10px 18px;font-weight:bold;cursor:pointer}@media print{body{background:white}.page{margin:0;max-width:none;padding:15mm;box-shadow:none}.actions{display:none}}@media(max-width:600px){.page{margin:0;padding:22px}.grid{grid-template-columns:1fr}}'+
+ '</style></head><body><div class="actions"><button onclick="window.print()">Print or save as PDF</button></div><main class="page"><header><div class="brand">EXPERTOS · '+esc(input.organizationName)+'</div><h1>'+esc(input.industry)+' Operations Report</h1><div class="meta">'+esc(c.referenceCode)+' · '+esc(c.title)+' · Generated '+esc(stamp)+'</div></header>'+
+ '<section><h2>Case overview</h2><div class="grid">'+overviewHtml+'</div><p>'+esc(c.summary||'No case summary recorded.')+'</p></section><section><h2>Structured workflow</h2><div class="grid">'+workflowHtml+'</div></section>'+
+ '<section><h2>Documents</h2><table><thead><tr><th>File</th><th>Type</th><th>Security scan</th><th>Text extraction</th><th>Version</th></tr></thead><tbody>'+docRows+'</tbody></table></section>'+
+ '<section><h2>Latest AI analysis</h2>'+(output?'<p><strong>Status:</strong> '+label(output.status)+' · <strong>Review required:</strong> '+esc(output.humanReviewRequired)+'</p><p>'+esc(output.summary)+'</p><h3>Extracted fields</h3>'+fields+'<h3>Findings</h3>'+findings+'<h3>Missing information</h3>'+missing+'<h3>Recommended actions</h3>'+actions:'<p class="muted">No completed AI analysis is saved for this case.</p>')+'</section>'+
+ '<section><h2>Human review and tasks</h2>'+reviews+'<table><thead><tr><th>Task</th><th>Status</th><th>Priority</th><th>Assignee</th></tr></thead><tbody>'+tasks+'</tbody></table></section>'+
+ '<footer>AI output is advisory and must be checked against original sources. Human decisions shown here are those recorded in EXPERTOS. This report does not represent an external filing, payment, coverage decision, diagnosis, or professional certification.</footer></main></body></html>';
+}
+export function downloadIndustryReport(input:IndustryReportInput):void {
+ const blob=new Blob([buildIndustryReportHtml(input)],{type:'text/html;charset=utf-8'}),url=URL.createObjectURL(blob);
+ const anchor=document.createElement('a');anchor.href=url;anchor.download='expertos-'+String(input.industry).toLowerCase()+'-'+String(input.caseRecord.referenceCode||'case').replace(/[^a-z0-9_-]/gi,'-')+'.html';
+ document.body.appendChild(anchor);anchor.click();anchor.remove();URL.revokeObjectURL(url);
+}

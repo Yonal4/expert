@@ -193,7 +193,7 @@ export const INDUSTRY_OUTPUT_ZOD_SCHEMAS = {
   finance:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('finance')}).strict(),
 };
 function industryOutputSchema(industry:ContractIndustry) { return INDUSTRY_OUTPUT_ZOD_SCHEMAS[industry]; }
-function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:SharedIntelligenceRequest):boolean {
+export function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:SharedIntelligenceRequest):boolean {
   const docs=new Map(req.documents.map(doc=>[doc.fileName,doc]));
   const pageValid=(doc:IntelligenceDocumentInput,page:string)=>{
     if(/^(not specified|not stated|unknown)$/i.test(page.trim())) return true;
@@ -203,11 +203,14 @@ function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:SharedIntel
   };
   for(const field of raw.extracted_fields??[]){const doc=docs.get(field.source_document);
     if(!doc||!pageValid(doc,field.page_or_section))return false;
-    if(!doc.media&&!doc.contentText.toLowerCase().includes(field.evidence_text.toLowerCase()))return false;
+    if(!field.evidence_text.trim()||!doc.contentText.toLowerCase().includes(field.evidence_text.toLowerCase()))return false;
+    const normalizedValue=field.extracted_value.toLowerCase().replace(/[^a-z0-9.]/g,'');
+    const normalizedQuote=field.evidence_text.toLowerCase().replace(/[^a-z0-9.]/g,'');
+    if(!normalizedValue||!normalizedQuote.includes(normalizedValue))return false;
   }
   for(const evidence of raw.evidence??[]){const doc=docs.get(evidence.source_document);
     if(!doc||!pageValid(doc,evidence.page_or_section))return false;
-    if(!doc.media&&!doc.contentText.toLowerCase().includes(evidence.excerpt.toLowerCase()))return false;
+    if(!evidence.excerpt.trim()||!doc.contentText.toLowerCase().includes(evidence.excerpt.toLowerCase()))return false;
   }
   return true;
 }

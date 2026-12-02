@@ -40,3 +40,14 @@ GitHub Actions runs TypeScript lint/type checks, a Vite build, synthetic intelli
 ## Adding an industry
 
 Add a typed industry contract, strict output schema, isolated prompt/configuration, deterministic validation, workflow and human approval policy; register it through the shared workspace and platform APIs; add synthetic evaluation fixtures and regression tests; then add tenant-scoped migrations only when the domain requires new persistent entities. Preserve organization scoping, evidence references, audit events and human decision boundaries.
+
+
+## Customer workflow implementation update (2026-12-02)
+
+The shared case workspace now reloads saved AI runs and evidence, can copy supported extracted fields into a reviewable industry workflow draft, supports reasoned approve/approve-with-edits/return decisions, assigns review tasks to active organization members, and exports an escaped, downloadable HTML report. Completing all case tasks moves a case to `awaiting_approval`; adding or reopening work returns it to `in_review`. Final approval is blocked until tasks are complete.
+
+Document uploads now verify basic file signatures before storage. A signed scanner/OCR callback can mark a matching pending version clean and persist extracted text/page count. Analysis reads that server-side text, and source excerpts and extracted values are checked against it. See [document processing setup](DOCUMENT_PROCESSING.md). The application does not include an antivirus or OCR worker; these files remain quarantined until an external service is deployed and configured.
+
+Industry integration adapters now have a typed registry and health-status endpoint. The registry reports unconfigured adapters honestly. No shipping, insurer, payer, bank, ledger, or tax authority adapter is connected. See [industry integration setup](INDUSTRY_INTEGRATIONS.md).
+
+CI includes migration and synthetic tests for citation verification, report escaping, integration status, case/task progression, and human approval gating. Live AI, scanner, and vendor-provider behavior still requires configured services and dedicated integration tests.

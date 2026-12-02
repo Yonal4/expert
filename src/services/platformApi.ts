@@ -48,6 +48,7 @@ class PlatformApi {
   }
   async updateOrganization(orgId:string,input:Row){return this.request(`/organizations/${orgId}`,{method:'PATCH',body:JSON.stringify(input)});}
   async workspaces(orgId:string){return this.request<{workspaces:Row[]}>(`/organizations/${orgId}/workspaces`);}
+  async integrations(orgId:string){return this.request<{integrations:Row[]}>(`/organizations/${orgId}/integrations`);}
   async members(orgId:string){return this.request<{members:Row[]}>(`/organizations/${orgId}/members`);}
   async invitations(orgId:string){return this.request<{invitations:Row[]}>(`/organizations/${orgId}/invitations`);}
   async invite(orgId:string,input:{email:string;role:Role}){return this.request<{invitation:Row;acceptanceToken:string}>(`/organizations/${orgId}/invitations`,{method:'POST',body:JSON.stringify(input)});}

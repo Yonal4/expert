@@ -5,6 +5,8 @@ import type { IndustryId } from '../../shared/types';
 import { toContractIndustry } from '../../shared/intelligenceContract';
 import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
+import {industryIntegrationRegistry} from '../integrations/industryIntegrationRegistry';
+import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
 type JsonObject = Record<string, unknown>;
 type PlatformUser = { id: string; email: string; fullName: string; title: string; createdAt: string };
@@ -24,7 +26,23 @@ function env(name: string): string {
 }
 function supabaseUrl(): string { return env('SUPABASE_URL'); }
 function anonKey(): string { return env('SUPABASE_ANON_KEY'); }
-function serviceRoleKey(): string { return env('SUPABASE_SERVICE_ROLE_KEY'); }
+function secret(name:string):string { const value=process.env[name]?.trim();if(!value)throw new HttpError(503,`Platform service is not configured (${name}).`);return value; }
+function serviceRoleKey(): string { return secret('SUPABASE_SERVICE_ROLE_KEY'); }
+function scanWebhookSecret(): string { return secret('DOCUMENT_SCAN_WEBHOOK_SECRET'); }
+function validateUploadSignature(mime:string,bytes:Buffer):void {
+ const ascii=bytes.toString('latin1',0,Math.min(bytes.length,8));
+ const valid=mime==='application/pdf'?ascii.startsWith('%PDF-'):
+  mime==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):
+  mime==='image/jpeg'?bytes[0]===0xff&&bytes[1]===0xd8&&bytes[2]===0xff:
+  mime==='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'?bytes[0]===0x50&&bytes[1]===0x4b&&bytes[2]===0x03&&bytes[3]===0x04:
+  (mime==='text/plain'||mime==='text/csv')&&!bytes.includes(0)&&!bytes.toString('utf8').includes('\\ufffd');
+ if(!valid)throw new HttpError(415,'The uploaded file content does not match its declared file type.');
+}
+function verifyScanSignature(req:Request):void {
+ const timestamp=String(req.headers['x-scan-timestamp']??''),signature=String(req.headers['x-scan-signature']??'');
+ const raw=(req as Request&{rawBody?:Buffer}).rawBody;
+ if(!verifyScanCallbackSignature(scanWebhookSecret(),timestamp,raw,signature))throw new HttpError(401,'Invalid or expired scanner signature.');
+}
 
 function bodyObject(value: unknown): JsonObject {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'A JSON object is required.');
@@ -247,6 +265,11 @@ router.get('/organizations/:orgId/workspaces', authRequired, handle(async (req, 
   const enabled = Array.isArray(o.enabled_industries) ? o.enabled_industries : [];
   res.json({ workspaces: enabled.map(industry => ({ industry, enabled: true, href: `/workspace/${industry}` })) });
 }));
+router.get('/organizations/:orgId/integrations',authRequired,handle(async(req,res,ctx)=>{
+ const org=orgId(req);await loadMembership(ctx,org);
+ const industry=typeof req.query.industry==='string'?oneOf(req.query.industry,'Industry',['trade','claims','medical','finance'] as const):undefined;
+ res.json({integrations:await industryIntegrationRegistry.list(industry)});
+}));
 router.patch('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
   const id = orgId(req); await requireRole(ctx, id, ['admin']);
   const b = bodyObject(req.body); const patch: JsonObject = {};
@@ -378,7 +401,7 @@ router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req
   if(b.title!==undefined&&role!=='operator')patch.title=text(b.title,'Title',1,240);
   if(b.description!==undefined&&role!=='operator')patch.description=text(b.description,'Description',0,4000);
   if(b.priority!==undefined&&role!=='operator')patch.priority=oneOf(b.priority,'Priority',['low','medium','high','critical'] as const);
-  if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign tasks.');patch.assigned_user_id=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');}
+  if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign tasks.');const assigned=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');if(assigned)await requireOrganizationMember(ctx,id,assigned);patch.assigned_user_id=assigned;}
   if(!Object.keys(patch).length)throw new HttpError(400,'Provide task fields to update.');
   if(role==='operator'){
     if(Object.keys(patch).some(key=>key!=='status'))throw new HttpError(403,'Operators can only update task status.');
@@ -392,9 +415,31 @@ router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req
   res.json({task:rows[0]});
 }));
 
+router.post('/internal/document-scan-result',asyncHandler(async(req,res)=>{
+ verifyScanSignature(req);const b=bodyObject(req.body);
+ const org=uuid(b.organizationId,'Organization ID'),documentId=uuid(b.documentId,'Document ID');
+ const checksum=text(b.checksumSha256,'SHA-256 checksum',64,64).toLowerCase();
+ if(!/^[a-f0-9]{64}$/.test(checksum))throw new HttpError(400,'Checksum must be a SHA-256 hex digest.');
+ const status=oneOf(b.status,'Scan status',['clean','rejected','failed'] as const),scannedAt=text(b.scannedAt,'Scan timestamp',20,40);
+ if(!Number.isFinite(Date.parse(scannedAt))||Math.abs(Date.now()-Date.parse(scannedAt))>5*60*1000)throw new HttpError(400,'Scan timestamp is invalid or expired.');
+ const extractedText=status==='clean'?text(b.extractedText,'Extracted text',1,100000):'';
+ const pageCount=b.pageCount===undefined?null:Number(b.pageCount);
+ if(pageCount!==null&&(!Number.isInteger(pageCount)||pageCount<1||pageCount>10000))throw new HttpError(400,'Page count is invalid.');
+ const key=serviceRoleKey();
+ const rows=await supabase('/rest/v1/documents?select=id,checksum_sha256,scan_status&organization_id=eq.'+org+'&id=eq.'+documentId+'&limit=1',key);
+ if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Document not found.');
+ const doc=rows[0] as JsonObject;
+ if(String(doc.checksum_sha256).toLowerCase()!==checksum||doc.scan_status!=='pending')throw new HttpError(409,'The scanner result does not match a pending document.');
+ const updated=await supabase('/rest/v1/documents?organization_id=eq.'+org+'&id=eq.'+documentId+'&scan_status=eq.pending',key,{
+  method:'PATCH',headers:{Prefer:'return=representation'},body:JSON.stringify({scan_status:status,scanned_at:new Date(scannedAt).toISOString(),extracted_text:extractedText,
+   extraction_status:status==='clean'?'complete':'failed',extraction_page_count:pageCount})
+ });
+ if(!Array.isArray(updated)||!updated.length)throw new HttpError(409,'The document changed before the scan result was saved.');
+ res.json({documentId,scanStatus:status,extractionStatus:status==='clean'?'complete':'failed'});
+}));
 router.get('/organizations/:orgId/documents',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await loadMembership(ctx,id);
-  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
+  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,extraction_status,scanned_at,extraction_page_count,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
   res.json({documents:rows});
 }));
 const allowedMime=new Set(['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
@@ -403,6 +448,7 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  validateUploadSignature(mime,req.body);
   const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\/\0-\x1f]/g,'_');
   const b=bodyObject(req.query);
   const org=await organization(ctx,id);const industry=oneOf(b.industry??org.primary_industry,'Industry',['trade','claims','medical','finance'] as const);
@@ -424,6 +470,7 @@ router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,
   if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  validateUploadSignature(mime,req.body);
   const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\/\0-\x1f]/g,'_');
   const existing=await rest(`documents?select=id,current_version,industry&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
   if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
@@ -492,12 +539,10 @@ router.post('/organizations/:orgId/reviews',authRequired,handle(async(req,res,ct
 router.patch('/organizations/:orgId/reviews/:reviewId',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);const reviewId=uuid(req.params.reviewId,'Review ID');await requireRole(ctx,id,['admin','supervisor']);
   const b=bodyObject(req.body);const status=oneOf(b.status,'Review status',['approved','approved_with_edits','rejected'] as const);
-  const rows=await rest(`human_reviews?id=eq.${reviewId}&organization_id=eq.${id}&status=eq.pending&select=*`,ctx,'PATCH',{
-    status,reviewed_by:ctx.user.id,reviewed_at:new Date().toISOString(),
-    decision_rationale:text(b.decisionRationale,'Decision rationale',1,3000),
-    corrected_resolution:maybeText(b.correctedResolution,'Corrected resolution',3000)??null,
-  },'return=representation');
-  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Pending review not found.');
+  const rationale=text(b.decisionRationale,'Decision rationale',3,3000);
+  const correction=status==='approved_with_edits'?text(b.correctedResolution,'Corrected resolution',1,3000):maybeText(b.correctedResolution,'Corrected resolution',3000)??null;
+  const result=await rpc('decide_human_review',ctx,{target_org_id:id,target_review_id:reviewId,target_status:status,target_rationale:rationale,target_corrected_resolution:correction});
+  res.json({reviewId:uuid(result,'Review ID'),status,caseStatus:status==='approved'?'approved':'in_review'});
 }));
 router.get('/organizations/:orgId/audit-events',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await requireRole(ctx,id,['admin','supervisor']);
@@ -551,16 +596,16 @@ async function industryCase(ctx:PlatformContext,org:string,caseId:string,industr
 }
 router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
-  const caseId=uuid(req.params.caseId,'Case ID');await loadMembership(ctx,org);await industryCase(ctx,org,caseId,industry);
+  const caseId=uuid(req.params.caseId,'Case ID');await loadMembership(ctx,org);const caseRecord=await industryCase(ctx,org,caseId,industry);
   const table=industryTables[industry];
   const [workflow,runs,documents,sharedTasks,reviews]=await Promise.all([
     rest(table+'?select=*&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&limit=1',ctx),
     rest('industry_ai_runs?select=id,industry,task_type,jurisdiction,source_document_ids,knowledge_source_ids,model_name,contract_version,output,status,human_review_required,actor_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=20',ctx),
-    rest('documents?select=id,file_name,media_type,scan_status,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx),
-    rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
+    rest('documents?select=id,file_name,media_type,scan_status,extracted_text,extraction_status,scanned_at,extraction_page_count,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx),
+    rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,assigned_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
     rest('human_reviews?select=id,summary,status,requested_at,reviewed_at,evidence&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=requested_at.desc&limit=100',ctx)
   ]);
-  res.json({workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,sharedTasks,reviews,module:INDUSTRY_MODULES[industry]});
+  res.json({case:caseRecord,workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,sharedTasks,reviews,module:INDUSTRY_MODULES[industry]});
 }));
 router.put('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
@@ -618,21 +663,25 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   const ruleDocs:IndustrySourceDocument[]=[];
   for(const item of b.documents){
     const d=bodyObject(item),documentId=uuid(d.documentId,'Document ID');
-    const contentText=typeof d.contentText==='string'?text(d.contentText,'Source text',0,20000):'';total+=contentText.length;
+    const submittedText=typeof d.contentText==='string'?text(d.contentText,'Source text',0,20000):'';
     if(total>50000)throw new HttpError(413,'Combined source text exceeds the analysis limit.');
     const classification=oneOf(d.classification,'Document type',INDUSTRY_MODULES[industry].documentTypes);
-    const rows=await rest('documents?select=id,file_name,scan_status,storage_key,media_type&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
+    const rows=await rest('documents?select=id,file_name,scan_status,storage_key,media_type,extracted_text,extraction_status&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
     if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Source document is not attached to this case.');
-    const source=rows[0] as JsonObject;if(source.scan_status!=='clean')throw new HttpError(423,'Every analysis source must have a successful security scan.');
+    const source=rows[0] as JsonObject;if(source.scan_status!=='clean'||source.extraction_status!=='complete')throw new HttpError(423,'Every analysis source must have a successful security scan and text extraction.');
+    const contentText=String(source.extracted_text??'');
+    if(!contentText||submittedText&&submittedText!==contentText)throw new HttpError(409,'Use the server-verified extracted text for this source document.');
+    total+=contentText.length;if(total>50000)throw new HttpError(413,'Combined extracted source text exceeds the analysis limit.');
     const fileName=String(source.file_name),mediaType=String(source.media_type);
     const media=/^(application\/pdf|image\/(jpeg|png|webp))$/i.test(mediaType)?await documentMediaForGemini(ctx,String(source.storage_key),mediaType):undefined;
-    if(!contentText&&!media)throw new HttpError(400,'Provide verified source text or attach a supported PDF/image source.');
+    if(!contentText)throw new HttpError(409,'The trusted scanner has not supplied extracted text for this document.');
     documents.push({id:documentId,fileName,classification,contentText,media});
     const submittedFacts=Array.isArray(d.facts)?d.facts.slice(0,50):[];
     const facts=submittedFacts.map(f=>{
-      const fact=bodyObject(f),evidenceText=text(fact.evidenceText,'Fact evidence',1,500);
-      if(!contentText.toLowerCase().includes(evidenceText.toLowerCase()))throw new HttpError(400,'A fact evidence excerpt must occur in its supplied source text.');
-      return {fieldName:text(fact.fieldName,'Fact field',1,120),value:text(fact.value,'Fact value',1,500),sourceDocumentId:documentId,sourceDocument:fileName,
+      const fact=bodyObject(f),evidenceText=text(fact.evidenceText,'Fact evidence',1,500),value=text(fact.value,'Fact value',1,500);
+      const norm=(v:string)=>v.toLowerCase().replace(/[^a-z0-9.]/g,'');
+      if(!contentText.toLowerCase().includes(evidenceText.toLowerCase())||!norm(evidenceText).includes(norm(value)))throw new HttpError(400,'A fact value and evidence excerpt must both be present in the verified source text.');
+      return {fieldName:text(fact.fieldName,'Fact field',1,120),value,sourceDocumentId:documentId,sourceDocument:fileName,
         pageOrSection:text(fact.pageOrSection,'Page or section',1,120),evidenceText};
     });
     ruleDocs.push({id:documentId,fileName,classification,scanStatus:'clean',facts});
@@ -669,6 +718,7 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     output,status:output.status,human_review_required:true,actor_user_id:ctx.user.id
   },'return=representation');
   if(!Array.isArray(runRows)||!runRows.length)throw new HttpError(503,'Analysis could not be saved to the organization audit history.');
+  await rest('cases?id=eq.'+caseId+'&organization_id=eq.'+org+'&status=eq.intake',ctx,'PATCH',{status:'in_review'});
   res.status(201).json({run:runRows[0],output,deterministicChecks:checks,evidenceReferences:documents.map(d=>({documentId:d.id,fileName:d.fileName})),
     reviewRequired:true,knowledgeSources:approvedKnowledge.map(k=>({id:k.id,title:k.title,jurisdiction:k.jurisdiction,sourceReference:k.sourceReference})),
     contractValid:result.contractValidation.valid});
