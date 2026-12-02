@@ -155,3 +155,13 @@ Implemented in `server/intelligence/testSuite.ts` (`INTELLIGENCE_TEST_SUITE`) us
 
 > **Final Reminder**: Passing prompt and deterministic guardrail checks does **not** make EXPERTOS production-ready. Production deployment requires external security review, persistent database storage, licensed domain QA, and live accuracy/drift benchmarking on real de-identified datasets.
 
+
+## Current Gemini Integration Notes (December 2026)
+
+The server uses the official `@google/genai` SDK behind `IntelligenceProvider`. Gemini is selected with `AI_PROVIDER=gemini`; model choice is configurable through `GEMINI_MODEL_DEFAULT` and the per-industry `GEMINI_MODEL_TRADE`, `GEMINI_MODEL_INSURANCE`, `GEMINI_MODEL_MEDICAL`, and `GEMINI_MODEL_FINANCE` variables. The default stable model ID is `gemini-4-hydrogen`. Preview IDs are rejected unless `GEMINI_ALLOW_PREVIEW_MODELS=true` is explicitly set in an isolated test environment. The engine uses server-side timeouts, bounded transient retries, strict per-industry Zod validation, citation checks, and returns provider/model/token usage/latency.
+
+Gemini 4 Hydrogen supports text, image, video, and PDF input, structured outputs, a 1,048,576-token unified context, and 65,536-token synchronous output by default. Current published Standard paid-tier rates are $1.50 per million input tokens and $7.50 per million output tokens (output price includes thinking tokens). A rough text-only request with 10,000 input and 2,000 output tokens costs about $0.03 before taxes, discounts, image/PDF tokenization, retries, or other API charges. Actual usage is returned by the API; monitor real usage before setting customer pricing.
+
+Gemini may misread scans, infer relationships incorrectly, or return unsupported text; Zod validation and evidence checks reduce these risks but do not prove factual correctness. Citations for media-only documents cannot be validated as literal text excerpts by the server, so all results remain subject to human review. CI uses synthetic data and does not make live API requests; live tests require a server-only `GEMINI_API_KEY`.
+
+See Google's [latest Gemini models](https://ai.google.dev/gemini-api/docs/latest-model), [Hydrogen specifications](https://ai.google.dev/gemini-api/docs/models/gemini-4-hydrogen), [pricing](https://ai.google.dev/gemini-api/docs/pricing), [document understanding](https://ai.google.dev/gemini-api/docs/document-processing), and [structured output](https://ai.google.dev/gemini-api/docs/structured-output) documentation.
