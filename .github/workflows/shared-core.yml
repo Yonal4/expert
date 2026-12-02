@@ -59,5 +59,9 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/shared_core_tenant_isolation.sql
       - name: Verify document extraction and task-driven case progress
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/document_extraction_case_progress.sql
+      - name: Apply review decision case progress migration
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020007_review_case_progress.sql
+      - name: Verify review decisions advance cases
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/review_case_progress.sql
       - name: Verify continuous improvement tenant and approval controls
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/continuous_improvement_security.sql
