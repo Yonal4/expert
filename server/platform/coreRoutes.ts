@@ -643,7 +643,7 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   }):[];
   const checks=runIndustryRules(industry,ruleDocs);
   const userPrompt=text(b.userPrompt??'Review this case using the selected workflow.', 'Workflow instructions',1,3000);
-  const activePromptRows=await rest('improvement_prompt_versions?select=id,system_prompt&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
+  const activePromptRows=await rest('improvement_prompt_versions?select=id,system_prompt,domain_config&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
   const activePrompt=Array.isArray(activePromptRows)&&activePromptRows.length?activePromptRows[0] as JsonObject:null;
   const requestSnapshot={caseId,taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,userPrompt,
     documents:documents.map(d=>({id:d.id,fileName:d.fileName,classification:d.classification,contentText:d.contentText})),
@@ -653,6 +653,7 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     industry:toContractIndustry(industry),taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,
     userPrompt,documents,approvedKnowledge,
     systemPromptOverride:activePrompt?String(activePrompt.system_prompt):undefined,
+    domainConfigOverride:activePrompt&&activePrompt.domain_config&&typeof activePrompt.domain_config==='object'?activePrompt.domain_config as JsonObject:undefined,
     deterministicValidations:checks.map(x=>({ruleId:x.ruleId,ruleTitle:x.title,severity:x.severity,message:x.message}))
   }); } catch { throw new HttpError(503,'Industry AI service is unavailable or its response could not be validated.'); }
   const output=enforceIndustryOutputBoundary(industry,{...result.output,human_review_required:true,
@@ -761,7 +762,7 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
   const candidates=await rest('improvement_prompt_versions?select=id,industry,version,system_prompt,domain_config,status&organization_id=eq.'+org+'&id=eq.'+promptVersionId+'&limit=1',ctx);
   if(!Array.isArray(candidates)||!candidates.length)throw new HttpError(404,'Prompt version not found in this organization.');
   const candidate=candidates[0] as JsonObject;if(candidate.industry!==industry||candidate.status!=='draft')throw new HttpError(409,'Evaluate a draft for the selected industry.');
-  const baselineRows=await rest('improvement_prompt_versions?select=id,system_prompt&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
+  const baselineRows=await rest('improvement_prompt_versions?select=id,system_prompt,domain_config&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
   const baseline=Array.isArray(baselineRows)&&baselineRows.length?baselineRows[0] as JsonObject:null;
   const caseRows=await rest('improvement_evaluation_cases?select=id,approved_feedback_id,industry,workflow_type,field_key,expected_value,evaluation_input&organization_id=eq.'+org+'&industry=eq.'+industry+'&order=created_at.asc&limit=20',ctx);
   const cases=Array.isArray(caseRows)?caseRows as JsonObject[]:[];
@@ -777,8 +778,8 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
       approvedKnowledge:knowledge.map(k=>({id:String(k.id),title:String(k.title),jurisdiction:String(k.jurisdiction),sourceReference:String(k.sourceReference),content:String(k.content)}))};
     let base:Awaited<ReturnType<typeof runSharedIntelligencePipeline>>,next:Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
     try{
-      base=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:baseline?String(baseline.system_prompt):undefined});
-      next=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:String(candidate.system_prompt)});
+      base=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:baseline?String(baseline.system_prompt):undefined,domainConfigOverride:baseline&&baseline.domain_config&&typeof baseline.domain_config==='object'?baseline.domain_config as JsonObject:undefined});
+      next=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:String(candidate.system_prompt),domainConfigOverride:candidate.domain_config&&typeof candidate.domain_config==='object'?candidate.domain_config as JsonObject:undefined});
     }catch{throw new HttpError(503,'A regression model run failed; no evaluation result was recorded.');}
     const expected=String(item.expected_value??'').trim().toLowerCase();
     const matches=(result:typeof base)=>result.output.extracted_fields.some(f=>f.field_name.toLowerCase()===String(item.field_key).toLowerCase()&&f.extracted_value.trim().toLowerCase()===expected);
