@@ -108,7 +108,7 @@ create table if not exists public.documents (
   uploaded_by uuid not null references auth.users(id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  foreign key (organization_id, case_id) references public.cases(organization_id, id) on delete set null (case_id),
+  foreign key (organization_id, case_id) references public.cases(organization_id, id) on delete restrict,
   unique (organization_id, id)
 );
 
@@ -201,11 +201,17 @@ returns boolean language sql stable security definer set search_path = public, p
 $$;
 
 create or replace function public.has_org_role(org_id uuid, allowed_roles text[])
-returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+returns boolean language sql stable security definer set search_path = public, pg_temp as $
   select exists (select 1 from public.organization_memberships m
     where m.organization_id = org_id and m.user_id = auth.uid()
       and m.status = 'active' and m.role = any(allowed_roles))
-$$;
+$;
+
+create or replace function public.user_is_org_member(target_org_id uuid, target_user_id uuid)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $
+  select exists (select 1 from public.organization_memberships m
+    where m.organization_id = target_org_id and m.user_id = target_user_id and m.status = 'active')
+$;
 
 create or replace function public.create_organization(
   org_name text, org_country text, org_primary_industry text, org_enabled_industries text[]
@@ -289,27 +295,31 @@ alter table public.audit_events enable row level security;
 alter table public.notifications enable row level security;
 
 create policy profiles_select_self on public.profiles for select to authenticated using (id=auth.uid());
+create policy profiles_select_org_colleagues on public.profiles for select to authenticated using (
+  exists (select 1 from public.organization_memberships peer
+    where peer.user_id=profiles.id and peer.status='active' and public.is_org_member(peer.organization_id))
+);
 create policy profiles_insert_self on public.profiles for insert to authenticated with check (id=auth.uid());
 create policy profiles_update_self on public.profiles for update to authenticated using (id=auth.uid()) with check (id=auth.uid());
 
 create policy organizations_select_member on public.organizations for select to authenticated using (public.is_org_member(id));
 create policy organizations_update_admin on public.organizations for update to authenticated using (public.has_org_role(id,array['admin'])) with check (public.has_org_role(id,array['admin']));
-create policy memberships_select_org on public.organization_memberships for select to authenticated using (user_id=auth.uid() or public.has_org_role(organization_id,array['admin','supervisor']));
+create policy memberships_select_org on public.organization_memberships for select to authenticated using (public.is_org_member(organization_id));
 create policy memberships_update_admin on public.organization_memberships for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
 create policy invitations_select_admin on public.organization_invitations for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
 create policy invitations_insert_admin on public.organization_invitations for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor']) and invited_by=auth.uid());
 create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
 
 create policy cases_select_member on public.cases for select to authenticated using (public.is_org_member(organization_id));
-create policy cases_insert_member on public.cases for insert to authenticated with check (public.is_org_member(organization_id) and created_by=auth.uid());
+create policy cases_insert_member on public.cases for insert to authenticated with check (public.is_org_member(organization_id) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 create policy cases_update_authorized on public.cases for update to authenticated using (
   public.has_org_role(organization_id,array['admin','supervisor','specialist']) or assigned_user_id=auth.uid()
-) with check (public.is_org_member(organization_id));
+) with check (public.is_org_member(organization_id) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 create policy tasks_select_member on public.tasks for select to authenticated using (public.is_org_member(organization_id));
-create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.is_org_member(organization_id) and created_by=auth.uid());
+create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.is_org_member(organization_id) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 create policy tasks_update_authorized on public.tasks for update to authenticated using (
   public.has_org_role(organization_id,array['admin','supervisor','specialist']) or assigned_user_id=auth.uid()
-) with check (public.is_org_member(organization_id));
+) with check (public.is_org_member(organization_id) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 
 create policy documents_select_member on public.documents for select to authenticated using (public.is_org_member(organization_id));
 create policy documents_insert_authorized on public.documents for insert to authenticated with check (
@@ -359,7 +369,7 @@ grant execute on function public.create_organization(text,text,text,text[]) to a
 grant execute on function public.create_org_invitation(uuid,text,text,text) to authenticated;
 grant execute on function public.accept_org_invitation(text) to authenticated;
 grant execute on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) to authenticated;
-grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]) to authenticated;
+grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) to authenticated;
 
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
 values ('expertos-documents','expertos-documents',false,20971520,
