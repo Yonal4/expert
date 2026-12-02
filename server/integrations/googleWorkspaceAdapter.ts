@@ -49,7 +49,7 @@ export class GoogleWorkspaceAdapter implements ConnectorAdapter {
   if(input.scopes.length===0||input.scopes.some(scope=>!this.allowedScopes.some(allowed=>allowed===scope)))throw new Error('Google Workspace OAuth scopes exceed the adapter policy.');
   const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');url.searchParams.set('client_id',clientId);url.searchParams.set('redirect_uri',input.redirectUri);url.searchParams.set('response_type','code');url.searchParams.set('scope',input.scopes.join(' '));url.searchParams.set('state',input.state);url.searchParams.set('access_type','offline');url.searchParams.set('include_granted_scopes','true');
   if(input.codeVerifier){url.searchParams.set('code_challenge',crypto.createHash('sha256').update(input.codeVerifier).digest('base64url'));url.searchParams.set('code_challenge_method','S256');}
-  if(input.forceConsent)url.searchParams.set('prompt','consent');return url.toString();
+  url.searchParams.set('prompt',input.forceConsent?'select_account consent':'select_account');return url.toString();
  }
  private async tokenRequest(params:Record<string,string>,signal?:AbortSignal){
   const {clientId,clientSecret}=this.credentials(),body=new URLSearchParams({...params,client_id:clientId,client_secret:clientSecret});
