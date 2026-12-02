@@ -6,7 +6,8 @@ import { toContractIndustry } from '../../shared/intelligenceContract';
 import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 import {INTEGRATION_CATALOG,IntegrationConnectRequestSchema,integrationProvider} from '../../shared/integrations';
-import {connectorRegistry,OAuthTokensSchema} from '../integrations/connectorFramework';
+import {connectorRegistry,OAuthTokensSchema,freshOAuthTokens} from '../integrations/connectorFramework';
+import {GoogleGmailAdapter} from '../integrations/googleGmailAdapter';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState} from '../integrations/credentialVault';
 import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
@@ -183,6 +184,8 @@ async function loadSupabaseContext(token:string):Promise<PlatformContext>{
   const fullName=typeof metadata.full_name==='string'?metadata.full_name.slice(0,160):'';
   return {token,user:await ensureProfile(token,{id,email:userEmail,fullName})};
 }
+const googleGmailAdapter=new GoogleGmailAdapter();
+connectorRegistry.register(googleGmailAdapter);
 const router = Router();
 
 const authRequired = asyncHandler(async (req, _res) => {
@@ -278,52 +281,112 @@ router.get('/organizations/:orgId/workspaces', authRequired, handle(async (req, 
 router.get('/organizations/:orgId/integrations',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req),role=await loadMembership(ctx,org);
  const [connections,syncRuns,activity]=await Promise.all([
-  rest('integration_connections?select=id,provider_id,status,granted_scopes,connected_at,last_sync_at,last_successful_sync_at,last_error_code,last_error_at,external_account_ref&organization_id=eq.'+org+'&order=updated_at.desc&limit=100',ctx),
+  rest('integration_connections?select=id,provider_id,status,granted_scopes,connected_by,connected_at,last_sync_at,last_successful_sync_at,last_error_code,last_error_at,external_account_ref&organization_id=eq.'+org+'&order=updated_at.desc&limit=100',ctx),
   rest('integration_sync_runs?select=id,provider_id,status,started_at,finished_at,records_seen,records_created,records_updated,records_skipped,error_code&organization_id=eq.'+org+'&order=started_at.desc&limit=100',ctx),
   (role==='admin'||role==='supervisor'?rest('integration_activity_logs?select=id,provider_id,action,outcome,summary,metadata,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=50',ctx):Promise.resolve([]))
  ]);
  const byProvider=new Map<string,JsonObject>();if(Array.isArray(connections))for(const row of connections as JsonObject[])byProvider.set(String(row.provider_id),row);
  const latestSync=new Map<string,JsonObject>();if(Array.isArray(syncRuns))for(const row of syncRuns as JsonObject[])if(!latestSync.has(String(row.provider_id)))latestSync.set(String(row.provider_id),row);
- const integrations=INTEGRATION_CATALOG.map(provider=>{const connection=byProvider.get(provider.id),sync=latestSync.get(provider.id);return {...provider,state:connection?.status??'not_connected',connectionId:connection?.id??null,grantedScopes:connection?.granted_scopes??[],connectedAt:connection?.connected_at??null,lastSyncAt:connection?.last_sync_at??null,lastSuccessfulSyncAt:connection?.last_successful_sync_at??null,lastErrorCode:connection?.last_error_code??null,lastErrorAt:connection?.last_error_at??null,lastSync:sync??null,adapterEnabled:Boolean(connectorRegistry.get(provider.id))};});
+ const integrations=INTEGRATION_CATALOG.map(provider=>{const connection=byProvider.get(provider.id),sync=latestSync.get(provider.id),adapter=connectorRegistry.get(provider.id);return {...provider,state:connection?.status??'not_connected',connectionId:connection?.id??null,grantedScopes:connection?.granted_scopes??[],connectedAt:connection?.connected_at??null,lastSyncAt:connection?.last_sync_at??null,lastSuccessfulSyncAt:connection?.last_successful_sync_at??null,lastErrorCode:connection?.last_error_code??null,lastErrorAt:connection?.last_error_at??null,lastSync:sync??null,externalAccountRef:connection?.external_account_ref??null,adapterEnabled:Boolean(adapter),adapterConfigured:adapter?.isConfigured?adapter.isConfigured():Boolean(adapter),accountVerificationEnabled:Boolean(adapter?.getAccount),connectedByMe:connection?.connected_by===ctx.user.id};});
  res.json({integrations,connections:Array.isArray(connections)?connections:[],activity:Array.isArray(activity)?activity:[]});
 }));
 router.post('/organizations/:orgId/integrations/:providerId/connect',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req);await requireRole(ctx,org,['admin']);
  const providerId=text(req.params.providerId,'Provider ID',2,80),provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');
  const parsed=IntegrationConnectRequestSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Provide a valid access reason and requested scopes.');
- const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'This provider is listed in the marketplace, but its adapter and authorization flow are not enabled in this deployment.');
+ const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'This provider is listed, but its provider adapter is not installed.');
+ if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,'This provider needs server OAuth credentials before it can be connected.');
  const redirectUri=env('INTEGRATIONS_OAUTH_REDIRECT_URI'),stateSecret=env('INTEGRATION_OAUTH_STATE_SECRET');
  const scopes=parsed.data.scopes.length?parsed.data.scopes:[...adapter.requiredScopes];
  if(scopes.some(scope=>!adapter.allowedScopes.includes(scope))||adapter.requiredScopes.some(scope=>!scopes.includes(scope)))throw new HttpError(400,'Requested permissions exceed or omit the provider adapter scope policy.');
+ let forceConsent=false;
+ if(adapter.requiresRefreshToken){
+  const existing=await serviceRest('/rest/v1/integration_connections?select=id&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1');
+  if(Array.isArray(existing)&&existing.length){const row=existing[0] as JsonObject,stored=await serviceRest('/rest/v1/integration_credentials?select=encrypted_refresh_token&organization_id=eq.'+org+'&connection_id=eq.'+row.id+'&limit=1');forceConsent=!Array.isArray(stored)||!stored.length||!(stored[0] as JsonObject).encrypted_refresh_token;}
+  else forceConsent=true;
+ }
  const nonce=crypto.randomUUID(),expiresAt=Math.floor(Date.now()/1000)+300,codeVerifier=adapter.supportsPkce?crypto.randomBytes(32).toString('base64url'):undefined;
  const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,codeVerifier,exp:expiresAt});
- const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes,codeVerifier});
+ const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes,codeVerifier,forceConsent});
  await serviceRest('/rest/v1/integration_oauth_states',{nonce,organization_id:org,user_id:ctx.user.id,provider_id:providerId,expires_at:new Date(expiresAt*1000).toISOString()},'POST','return=minimal');
  await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes}},'POST','return=minimal');
  res.json({authorizationUrl,status:'authorization_required',providerId,requestedScopes:scopes});
 }));
-router.get('/integrations/oauth/callback/:providerId',asyncHandler(async(req,res)=>{
- const providerId=text(req.params.providerId,'Provider ID',2,80),stateToken=typeof req.query.state==='string'?req.query.state:'',code=typeof req.query.code==='string'?req.query.code:'';
- const payloadText=verifyOAuthState(stateToken,env('INTEGRATION_OAUTH_STATE_SECRET'));if(!payloadText)throw new HttpError(400,'OAuth state is invalid, expired or already consumed.');
- let payload:JsonObject;try{payload=bodyObject(JSON.parse(payloadText));}catch{throw new HttpError(400,'OAuth state is malformed.');}
- const org=uuid(payload.orgId,'Organization ID'),userId=uuid(payload.userId,'User ID'),nonce=uuid(payload.nonce,'OAuth nonce');
- if(payload.providerId!==providerId||typeof payload.redirectUri!=='string'||!Array.isArray(payload.scopes))throw new HttpError(400,'OAuth callback does not match the requested provider.');
- const consumed=await serviceRest('/rest/v1/integration_oauth_states?nonce=eq.'+nonce+'&organization_id=eq.'+org+'&user_id=eq.'+userId+'&provider_id=eq.'+providerId+'&consumed_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString()),{consumed_at:new Date().toISOString()},'PATCH','return=representation');
- if(!Array.isArray(consumed)||!consumed.length)throw new HttpError(409,'This OAuth callback was already used, expired or not issued.');
- if(typeof req.query.error==='string')throw new HttpError(400,'The provider authorization was denied or cancelled.');
- if(!code)throw new HttpError(400,'The OAuth provider did not return an authorization code.');
- const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Provider adapter is not enabled; no external connection was saved.');
- const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
- if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'The authorizing user no longer has access to this organization.');
- const tokens=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined})),requested=payload.scopes as string[];
- if(requested.some(scope=>!tokens.scopes.includes(scope)))throw new HttpError(403,'The provider did not grant every requested permission.');
- const key=env('INTEGRATION_CREDENTIALS_KEY'),connectionRows=await serviceRest('/rest/v1/integration_connections?on_conflict=organization_id,provider_id',{organization_id:org,provider_id:providerId,status:'connected',granted_scopes:tokens.scopes,connected_by:userId,connected_at:new Date().toISOString(),last_error_code:null},'POST','resolution=merge-duplicates,return=representation');
- if(!Array.isArray(connectionRows)||!connectionRows.length)throw new HttpError(503,'The integration connection could not be saved.');
- const connectionId=String((connectionRows[0] as JsonObject).id);
- await serviceRest('/rest/v1/integration_credentials?on_conflict=organization_id,connection_id',{organization_id:org,connection_id:connectionId,provider_id:providerId,envelope_version:1,key_id:'primary',encrypted_access_token:JSON.stringify(encryptIntegrationSecret(tokens.accessToken,key)),encrypted_refresh_token:tokens.refreshToken?JSON.stringify(encryptIntegrationSecret(tokens.refreshToken,key)):null,token_expires_at:tokens.expiresAt??null,rotated_at:new Date().toISOString()},'POST','resolution=merge-duplicates,return=minimal');
- await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,connection_id:connectionId,provider_id:providerId,actor_user_id:userId,action:'connected',outcome:'success',summary:'Provider authorization completed.'},'POST','return=minimal');
- const appUrl=env('EXPERTOS_APP_URL');res.redirect(303,new URL('/?integration=connected&provider='+encodeURIComponent(providerId),appUrl).toString());
+function sendOAuthPopup(res:Response,providerValue:string,success:boolean):void{
+ const appOrigin=new URL(env('EXPERTOS_APP_URL')).origin,providerId=/^[a-z0-9-]{1,80}$/.test(providerValue)?providerValue:'unknown',nonce=crypto.randomBytes(16).toString('hex');
+ const message=JSON.stringify({type:'expertos.integration.oauth.complete',providerId,success,error:success?undefined:'authorization_failed'});
+ res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
+ res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-"+nonce+"'");
+ res.status(200).type('html').send('<!doctype html><html><head><meta charset="utf-8"><title>EXPERTOS connection</title></head><body><p>Returning to EXPERTOS…</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+message+','+JSON.stringify(appOrigin)+');window.close();}</script></body></html>');
+}
+router.get('/organizations/:orgId/integrations/:providerId/account',authRequired,handle(async(req,res,ctx)=>{
+ const org=orgId(req);await loadMembership(ctx,org);const providerId=text(req.params.providerId,'Provider ID',2,80),provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');
+ const adapter=connectorRegistry.get(providerId);if(!adapter?.getAccount)throw new HttpError(501,'Account verification is not available for this provider.');
+ const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes,external_account_ref&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
+ if(!Array.isArray(rows)||!rows.length||(rows[0] as JsonObject).status!=='connected')throw new HttpError(404,'This provider is not connected to the organization.');
+ const connectionOwner=(rows[0] as JsonObject).connected_by;if(connectionOwner!==ctx.user.id)throw new HttpError(403,'Only the user who authorized this account may verify it.');
+ const connection=rows[0] as JsonObject,credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token,token_expires_at&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
+ if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted provider credentials are unavailable.');
+ const record=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
+ const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(record.encrypted_access_token)),key),refreshToken:record.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_refresh_token)),key):undefined,expiresAt:record.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,persist:async next=>{
+  await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
+ }});
+ try{const account=await adapter.getAccount(fresh);res.json({status:'connected',account:{email:account.email??connection.external_account_ref??null}});}
+ catch(error){if(typeof error==='object'&&error!==null&&'status'in error&&Number((error as {status:unknown}).status)===401){await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connection.id,{status:'reauthorization_required',last_error_code:'provider_unauthorized',last_error_at:new Date().toISOString()},'PATCH','return=minimal');throw new HttpError(409,'Google authorization has expired or was revoked. Reconnect this account.');}throw error;}
 }));
+router.get('/organizations/:orgId/integrations/gmail/messages',authRequired,handle(async(req,res,ctx)=>{
+ const org=orgId(req);await loadMembership(ctx,org);
+ const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes&organization_id=eq.'+org+'&provider_id=eq.gmail&limit=1',ctx);
+ if(!Array.isArray(rows)||!rows.length||(rows[0] as JsonObject).status!=='connected')throw new HttpError(404,'Gmail is not connected to this organization.');
+ const connection=rows[0] as JsonObject;if(connection.connected_by!==ctx.user.id)throw new HttpError(403,'Only the user who authorized Gmail may preview its messages.');
+ const credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token,token_expires_at&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
+ if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted Gmail credentials are unavailable.');
+ const stored=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
+ const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(stored.encrypted_access_token)),key),refreshToken:stored.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(stored.encrypted_refresh_token)),key):undefined,expiresAt:stored.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter:googleGmailAdapter,persist:async next=>{
+  await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
+ }});
+ const messages=await googleGmailAdapter.getRecentMessageMetadata(fresh);
+ res.json({messages,contentIncluded:false,storedInExpertos:false});
+}));
+router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
+ const rawProvider=String(req.params.providerId??'unknown');
+ void (async()=>{
+  try{
+   const providerId=text(rawProvider,'Provider ID',2,80),stateToken=typeof req.query.state==='string'?req.query.state:'',code=typeof req.query.code==='string'?req.query.code:'';
+   const payloadText=verifyOAuthState(stateToken,env('INTEGRATION_OAUTH_STATE_SECRET'));if(!payloadText)throw new HttpError(400,'Invalid OAuth state.');
+   let payload:JsonObject;try{payload=bodyObject(JSON.parse(payloadText));}catch{throw new HttpError(400,'Malformed OAuth state.');}
+   const org=uuid(payload.orgId,'Organization ID'),userId=uuid(payload.userId,'User ID'),nonce=uuid(payload.nonce,'OAuth nonce');
+   if(payload.providerId!==providerId||typeof payload.redirectUri!=='string'||!Array.isArray(payload.scopes))throw new HttpError(400,'OAuth callback mismatch.');
+   const consumed=await serviceRest('/rest/v1/integration_oauth_states?nonce=eq.'+nonce+'&organization_id=eq.'+org+'&user_id=eq.'+userId+'&provider_id=eq.'+providerId+'&consumed_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString()),{consumed_at:new Date().toISOString()},'PATCH','return=representation');
+   if(!Array.isArray(consumed)||!consumed.length)throw new HttpError(409,'OAuth state was already used or expired.');
+   if(typeof req.query.error==='string'||!code)throw new HttpError(400,'Authorization was cancelled.');
+   const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Provider adapter is not enabled.');
+   if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,'Provider credentials are not configured.');
+   const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
+   if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'Authorizing user no longer has organization access.');
+   const requested=payload.scopes as string[],exchanged=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined,requestedScopes:requested}));
+   const priorConnections=await serviceRest('/rest/v1/integration_connections?select=id&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1');
+   let priorRefresh:string|undefined;
+   if(Array.isArray(priorConnections)&&priorConnections.length){
+    const prior=priorConnections[0] as JsonObject,priorCredentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_refresh_token&organization_id=eq.'+org+'&connection_id=eq.'+prior.id+'&limit=1');
+    if(Array.isArray(priorCredentials)&&priorCredentials.length){const value=(priorCredentials[0] as JsonObject).encrypted_refresh_token;if(typeof value==='string'&&value)priorRefresh=decryptIntegrationSecret(JSON.parse(value),env('INTEGRATION_CREDENTIALS_KEY'));}
+   }
+   const tokens=OAuthTokensSchema.parse({...exchanged,refreshToken:exchanged.refreshToken??priorRefresh});
+   if(adapter.requiresRefreshToken&&!tokens.refreshToken)throw new HttpError(502,'Google did not provide offline access. Start the consent flow again.');
+   const account=adapter.getAccount?await adapter.getAccount(tokens):undefined;
+   const key=env('INTEGRATION_CREDENTIALS_KEY'),connectionRows=await serviceRest('/rest/v1/integration_connections?on_conflict=organization_id,provider_id',{organization_id:org,provider_id:providerId,status:'connected',granted_scopes:tokens.scopes,connected_by:userId,connected_at:new Date().toISOString(),external_account_ref:account?.email??account?.accountId??null,last_error_code:null},'POST','resolution=merge-duplicates,return=representation');
+   if(!Array.isArray(connectionRows)||!connectionRows.length)throw new HttpError(503,'Integration connection could not be saved.');
+   const connectionId=String((connectionRows[0] as JsonObject).id);
+   await serviceRest('/rest/v1/integration_credentials?on_conflict=organization_id,connection_id',{organization_id:org,connection_id:connectionId,provider_id:providerId,envelope_version:1,key_id:'primary',encrypted_access_token:JSON.stringify(encryptIntegrationSecret(tokens.accessToken,key)),encrypted_refresh_token:tokens.refreshToken?JSON.stringify(encryptIntegrationSecret(tokens.refreshToken,key)):null,token_expires_at:tokens.expiresAt??null,rotated_at:new Date().toISOString()},'POST','resolution=merge-duplicates,return=minimal');
+   await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,connection_id:connectionId,provider_id:providerId,actor_user_id:userId,action:'connected',outcome:'success',summary:'Provider authorization and account verification completed.'},'POST','return=minimal');
+   sendOAuthPopup(res,providerId,true);
+  }catch{
+   try{sendOAuthPopup(res,rawProvider,false);}catch{res.status(503).type('text').send('The integration callback could not be completed. Return to EXPERTOS and try again.');}
+  }
+ })();
+});
 router.delete('/organizations/:orgId/integrations/:providerId',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req);await requireRole(ctx,org,['admin']);const providerId=text(req.params.providerId,'Provider ID',2,80);
  const provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');

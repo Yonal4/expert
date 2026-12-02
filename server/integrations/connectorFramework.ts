@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type {IntegrationProvider} from '../../shared/integrations';
-export const OAuthTokensSchema=z.object({accessToken:z.string().min(1).max(16384),refreshToken:z.string().min(1).max(16384).optional(),expiresAt:z.string().datetime().optional(),scopes:z.array(z.string().min(1).max(200)).max(100)}).strict();
+export const OAuthTokensSchema=z.object({accessToken:z.string().min(1).max(16384),refreshToken:z.string().min(1).max(16384).optional(),expiresAt:z.string().datetime({offset:true}).optional(),scopes:z.array(z.string().min(1).max(200)).max(100)}).strict();
 export type OAuthTokens=z.infer<typeof OAuthTokensSchema>;
 export const NormalizedExternalRecordSchema=z.object({organizationId:z.string().uuid(),providerId:z.string().min(2).max(80),externalId:z.string().min(1).max(300),recordType:z.string().min(1).max(100),sourceMetadata:z.record(z.string(),z.unknown()),payload:z.record(z.string(),z.unknown())}).strict();
 export type NormalizedExternalRecord=z.infer<typeof NormalizedExternalRecordSchema>;
@@ -9,13 +9,16 @@ export interface ConnectorAdapter {
  readonly allowedScopes:readonly string[];
  readonly requiredScopes:readonly string[];
  readonly supportsPkce:boolean;
- buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string}):string;
- exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string}):Promise<OAuthTokens>;
- refreshTokens(input:{refreshToken:string;signal?:AbortSignal}):Promise<OAuthTokens>;
+ readonly requiresRefreshToken?:boolean;
+ isConfigured?():boolean;
+ buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean}):string;
+ exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string;requestedScopes?:string[]}):Promise<OAuthTokens>;
+ refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal}):Promise<OAuthTokens>;
+ getAccount?(tokens:OAuthTokens):Promise<{accountId:string;email?:string}>;
  revoke(input:OAuthTokens):Promise<void>;
  verifyWebhook(input:{headers:Record<string,string|undefined>;body:Buffer}):Promise<{deliveryId:string}>;
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord;
- sync(input:{organizationId:string;connectionId:string;cursor?:string;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>;
+ sync(input:{organizationId:string;connectionId:string;cursor?:string;tokens?:OAuthTokens;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>;
 }
 export class ConnectorRegistry{
  private readonly adapters=new Map<string,ConnectorAdapter>();
@@ -50,7 +53,7 @@ export async function freshOAuthTokens(input:{tenantConnectionKey:string;tokens:
  if(tokens.expiresAt&&Date.parse(tokens.expiresAt)>now+skew)return tokens;
  if(!tokens.refreshToken)throw new Error('Provider authorization must be renewed before synchronization.');
  const existing=refreshFlights.get(tenantConnectionKey);if(existing)return existing;
- const flight=(async()=>{const refreshed=OAuthTokensSchema.parse(await adapter.refreshTokens({refreshToken:tokens.refreshToken!}));await persist(refreshed);return refreshed;})();
+ const flight=(async()=>{const refreshed=OAuthTokensSchema.parse(await adapter.refreshTokens({refreshToken:tokens.refreshToken!,scopes:tokens.scopes}));await persist(refreshed);return refreshed;})();
  refreshFlights.set(tenantConnectionKey,flight);
  try{return await flight;}finally{refreshFlights.delete(tenantConnectionKey);}
 }
