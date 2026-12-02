@@ -17,7 +17,7 @@ To add an industry, add a typed industry ID, its module registry definition and 
 
 - **Trade:** shipment intake and document checklist, purchase order/invoice/packing list comparison, invoice amount and quantity variance, and human exception review. Customs, tariffs, sanctions, and declarations remain human decisions.
 - **Insurance:** claim intake, policy references, missing evidence, and claim summaries. Claim workflow stages contain no approve/reject outcome. Human claims staff retain coverage and settlement decisions.
-- **Medical billing:** packet completeness, remittance arithmetic, eligibility/denial workflow support, coding suggestions, and appeal preparation. Clinical diagnosis and medical-necessity decisions are forbidden. Medical API reads, writes, document uploads, and analysis are denied unless the organization ID is explicitly present in `HEALTHCARE_PRIVACY_VERIFIED_ORG_IDS`.
+- **Medical billing:** packet completeness, remittance arithmetic, eligibility/denial workflow support, coding suggestions, and appeal preparation. Clinical diagnosis and medical-necessity decisions are forbidden. Medical processing is denied at both API and database layers unless a trusted database operator records an active verification in `healthcare_privacy_verifications`.
 - **Finance:** invoice/receipt workpapers, categorization, reconciliation, tax source references, and reporting drafts. No API submits returns or authorizes transactions.
 
 ## Jurisdiction and knowledge
@@ -32,6 +32,6 @@ Documents must be attached to the selected shared case and have scan status `cle
 
 ## Deployment and privacy limits
 
-The medical allow-list is a server environment setting and must only be populated after the organization’s healthcare privacy controls are independently verified. It is not a self-service organization preference. Do not process real patient data in the non-production SQL fixtures or in an organization that is not allow-listed.
+Medical processing requires a trusted database operator to record verification in `healthcare_privacy_verifications` after reviewing the organization’s privacy controls. There is no customer-facing self-approval path. Database policies also hide medical cases, workflows, documents, tasks, reviews, and private storage until verification is active. Do not process real patient data in the non-production SQL fixtures or before this verification. This control is a deployment gate, not a certification of legal or regulatory compliance.
 
 The private document pipeline still requires a production malware scanner to move quarantined versions to `clean`. Until then, uploads remain private and unavailable to analysis. Live Supabase and AI credentials are deployment configuration and are not included in this repository.
