@@ -43,7 +43,7 @@ const gmailFetcher:typeof fetch=async(input,init={})=>{
  if(url.includes('/messages/synthetic-message?'))return new Response(JSON.stringify({id:'synthetic-message',internalDate:'0',payload:{headers:[{name:'From',value:'sender@example.test'},{name:'Subject',value:'Synthetic subject'},{name:'Date',value:'Tue, 01 Dec 2026 10:00:00 +0000'}]}}),{status:200});
  return new Response('{}',{status:404});
 };
-const gmail=new GoogleGmailAdapter(gmailFetcher,{GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret'});
+const gmail=new GoogleGmailAdapter(gmailFetcher,{GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret',GOOGLE_OAUTH_PRODUCTION_APPROVED:'true'});
 assert.equal(gmail.isConfigured(),true);
 const authUrl=new URL(gmail.buildAuthorizationUrl({state:'synthetic-state',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',scopes:[...gmailScopes],codeVerifier:'synthetic-verifier',forceConsent:true}));
 assert.equal(authUrl.origin,'https://accounts.google.com');assert.equal(authUrl.searchParams.get('access_type'),'offline');assert.equal(authUrl.searchParams.get('prompt'),'select_account consent');assert.equal(authUrl.searchParams.get('code_challenge_method'),'S256');
