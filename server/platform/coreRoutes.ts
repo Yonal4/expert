@@ -453,7 +453,7 @@ async function documentMediaForGemini(ctx:PlatformContext,key:string,mimeType:st
   if(!response.ok)throw new HttpError(423,'The scanned source document could not be read from private storage.');
   const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength>14*1024*1024)throw new HttpError(413,'PDF or image is too large for inline Gemini analysis.');
   let pageCount:number|undefined;
-  if(mimeType==='application/pdf'){const header=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(bytes.length,2*1024*1024)));const match=header.match(/\/Type\\s*\/Pages\\b[\\s\\S]{0,512}?\/Count\\s+(\\d+)/);if(match)pageCount=Number(match[1]);}
+  if(mimeType==='application/pdf'){const header=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(bytes.length,2*1024*1024)));const match=header.match(/\/Type\s*\/Pages\b[\s\S]{0,512}?\/Count\s+(\d+)/);if(match)pageCount=Number(match[1]);}
   return{mimeType,dataBase64:Buffer.from(bytes).toString('base64'),...(pageCount?{pageCount}:{})};
 }
 async function storageUpload(ctx:PlatformContext,key:string,mime:string,data:Buffer):Promise<void>{
