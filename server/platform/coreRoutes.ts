@@ -809,7 +809,7 @@ router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(
     caseResults.push({evaluationCaseId:item.id,baselineCorrect:baseMatch,candidateCorrect:nextMatch,baselineStatus:base.output.status,candidateStatus:next.output.status});
   }
   const count=cases.length,accuracy=compareEvaluationAccuracy(baselineCorrect,candidateCorrect,count);
-  const baselineErrorRate=count?baselineErrors/count:0,candidateErrorRate=count?candidateErrors/count:0;
+  const baselineErrorRate=count?baseErrors/count:0,candidateErrorRate=count?candidateErrors/count:0;
   const status=count<5?'insufficient_cases':candidateCorrect>=baselineCorrect&&candidateErrorRate<=baselineErrorRate?'passed':'failed';
   const metrics={...accuracy,caseCount:count,baselineCorrect,candidateCorrect,baselineValidationErrorRate:baselineErrorRate,candidateValidationErrorRate:candidateErrorRate,
     baselineEscalationRate:count?baseEscalated/count:null,candidateEscalationRate:count?candidateEscalated/count:null,
