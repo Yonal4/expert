@@ -17,7 +17,7 @@ type PlatformContext = { token: string; user: PlatformUser };
 type Industry = 'trade' | 'claims' | 'medical' | 'finance';
 type Role = 'admin' | 'supervisor' | 'specialist' | 'operator';
 
-interface PlatformRequest extends Request { platform?: PlatformContext }
+interface PlatformRequest extends Request { platform?: PlatformContext; rawBody?: Buffer }
 class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
@@ -965,6 +965,21 @@ router.post('/organizations/:orgId/improvement/prompts/:promptId/rollback',authR
   res.status(201).json({approvalId:uuid(approval,'Release approval ID'),action:'rollback'});
 }));
 
+router.post('/integrations/webhooks/:providerId/:connectionId',asyncHandler(async(req,res)=>{
+ const providerId=text(req.params.providerId,'Provider ID',2,80),connectionId=uuid(req.params.connectionId,'Connection ID'),rawBody=(req as PlatformRequest).rawBody;
+ if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Webhook body is missing or too large.');
+ const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(404,'Webhook adapter is not enabled for this provider.');
+ const rows=await serviceRest('/rest/v1/integration_connections?select=id,organization_id,status&provider_id=eq.'+providerId+'&id=eq.'+connectionId+'&limit=1');
+ if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Integration connection not found.');
+ const connection=rows[0] as JsonObject;if(connection.status!=='connected')throw new HttpError(409,'Integration connection is not active.');
+ const headers:Record<string,string|undefined>={};for(const [key,value] of Object.entries(req.headers))headers[key]=Array.isArray(value)?value.join(','):value;
+ const verified=await adapter.verifyWebhook({headers,body:rawBody}),deliveryId=text(verified.deliveryId,'Webhook delivery ID',1,300);
+ const digest=crypto.createHash('sha256').update(rawBody).digest('hex');
+ const saved=await serviceRest('/rest/v1/integration_webhook_events?on_conflict=organization_id,connection_id,delivery_id',{organization_id:connection.organization_id,connection_id:connectionId,provider_id:providerId,delivery_id:deliveryId,payload_sha256:digest,status:'received'},'POST','resolution=ignore-duplicates,return=representation');
+ const accepted=Array.isArray(saved)&&saved.length>0;
+ if(accepted)await serviceRest('/rest/v1/integration_activity_logs',{organization_id:connection.organization_id,connection_id:connectionId,provider_id:providerId,action:'webhook_received',outcome:'success',summary:'Verified provider webhook queued for processing.',metadata:{delivery_hash:crypto.createHash('sha256').update(deliveryId).digest('hex')}},'POST','return=minimal');
+ res.status(202).json({accepted:true,duplicate:!accepted,queued:accepted});
+}));
 export const platformRouter = router;
 
 export function platformErrorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
