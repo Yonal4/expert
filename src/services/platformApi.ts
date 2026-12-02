@@ -1,0 +1,77 @@
+export type Industry = 'trade'|'claims'|'medical'|'finance';
+export type Role = 'admin'|'supervisor'|'specialist'|'operator';
+export type Row = Record<string, any>;
+
+function camel(value: any): any {
+  if(Array.isArray(value))return value.map(camel);
+  if(value&&typeof value==='object'){
+    const out:Row={};
+    for(const [key,item] of Object.entries(value)){
+      const name=key.replace(/_([a-z])/g,(_m,letter:string)=>letter.toUpperCase());
+      out[name]=camel(item);
+    }
+    return out;
+  }
+  return value;
+}
+
+class PlatformApi {
+  private accessToken:string|null=null;
+
+  setToken(token:string|null):void{this.accessToken=token;}
+
+  private async request<T>(path:string,options:RequestInit={}):Promise<T>{
+    const headers=new Headers(options.headers);
+    if(this.accessToken)headers.set('Authorization',`Bearer ${this.accessToken}`);
+    if(options.body&&!(options.body instanceof Blob)&&!headers.has('Content-Type'))headers.set('Content-Type','application/json');
+    const response=await fetch(`/api/v1${path}`,{...options,headers});
+    const raw=await response.text();
+    let data:any=null;
+    try{data=raw?JSON.parse(raw):null;}catch{data=null;}
+    if(!response.ok)throw new Error(data?.error??`Request failed (${response.status}).`);
+    return camel(data) as T;
+  }
+
+  async signup(input:{fullName:string;email:string;password:string}){
+    return this.request<{token?:string;verificationRequired?:boolean}>('/auth/signup',{method:'POST',body:JSON.stringify(input)});
+  }
+  async login(input:{email:string;password:string}){
+    const result=await this.request<{token:string}>('/auth/login',{method:'POST',body:JSON.stringify(input)});
+    this.setToken(result.token);return this.me();
+  }
+  async me(){return this.request<{user:Row;profile:Row;organizations:Array<{organization:Row;role:Role}>}>('/me');}
+  async updateProfile(input:{fullName?:string;title?:string}){return this.request('/me',{method:'PATCH',body:JSON.stringify(input)});}
+  async createOrganization(input:{name:string;legalCountry:string;primaryIndustry:Industry;enabledIndustries:Industry[]}){
+    return this.request<{organization:Row;role:Role}>('/organizations',{method:'POST',body:JSON.stringify(input)});
+  }
+  async updateOrganization(orgId:string,input:Row){return this.request(`/organizations/${orgId}`,{method:'PATCH',body:JSON.stringify(input)});}
+  async workspaces(orgId:string){return this.request<{workspaces:Row[]}>(`/organizations/${orgId}/workspaces`);}
+  async members(orgId:string){return this.request<{members:Row[]}>(`/organizations/${orgId}/members`);}
+  async invitations(orgId:string){return this.request<{invitations:Row[]}>(`/organizations/${orgId}/invitations`);}
+  async invite(orgId:string,input:{email:string;role:Role}){return this.request<{invitation:Row;acceptanceToken:string}>(`/organizations/${orgId}/invitations`,{method:'POST',body:JSON.stringify(input)});}
+  async acceptInvitation(token:string){return this.request(`/invitations/accept`,{method:'POST',body:JSON.stringify({token})});}
+  async changeRole(orgId:string,membershipId:string,role:Role){return this.request(`/organizations/${orgId}/members/${membershipId}`,{method:'PATCH',body:JSON.stringify({role})});}
+  async cases(orgId:string){return this.request<{cases:Row[]}>(`/organizations/${orgId}/cases`);}
+  async createCase(orgId:string,input:Row){return this.request<{caseRecord:Row}>(`/organizations/${orgId}/cases`,{method:'POST',body:JSON.stringify(input)});}
+  async updateCase(orgId:string,id:string,input:Row){return this.request<{caseRecord:Row}>(`/organizations/${orgId}/cases/${id}`,{method:'PATCH',body:JSON.stringify(input)});}
+  async tasks(orgId:string){return this.request<{tasks:Row[]}>(`/organizations/${orgId}/tasks`);}
+  async createTask(orgId:string,input:Row){return this.request<{task:Row}>(`/organizations/${orgId}/tasks`,{method:'POST',body:JSON.stringify(input)});}
+  async updateTask(orgId:string,id:string,input:Row){return this.request<{task:Row}>(`/organizations/${orgId}/tasks/${id}`,{method:'PATCH',body:JSON.stringify(input)});}
+  async documents(orgId:string){return this.request<{documents:Row[]}>(`/organizations/${orgId}/documents`);}
+  async upload(orgId:string,file:File,industry:Industry,caseId?:string){
+    const query=new URLSearchParams({industry});if(caseId)query.set('caseId',caseId);
+    return this.request<{document:Row}>(`/organizations/${orgId}/documents?${query}`,{
+      method:'POST',headers:{'Content-Type':'application/octet-stream','X-File-Name':file.name,'X-File-Media-Type':file.type},body:file
+    });
+  }
+  async documentAccess(orgId:string,id:string){return this.request<{url:string;expiresInSeconds:number}>(`/organizations/${orgId}/documents/${id}/access`);}
+  async reviews(orgId:string){return this.request<{reviews:Row[]}>(`/organizations/${orgId}/reviews`);}
+  async createReview(orgId:string,input:Row){return this.request<{review:Row}>(`/organizations/${orgId}/reviews`,{method:'POST',body:JSON.stringify(input)});}
+  async decideReview(orgId:string,id:string,input:Row){return this.request<{review:Row}>(`/organizations/${orgId}/reviews/${id}`,{method:'PATCH',body:JSON.stringify(input)});}
+  async notifications(orgId:string){return this.request<{notifications:Row[]}>(`/organizations/${orgId}/notifications`);}
+  async markNotificationRead(orgId:string,id:string,read:boolean){return this.request(`/organizations/${orgId}/notifications/${id}`,{method:'PATCH',body:JSON.stringify({read})});}
+  async audit(orgId:string){return this.request<{events:Row[]}>(`/organizations/${orgId}/audit-events`);}
+  async signOut(){this.setToken(null);}
+}
+
+export const platformApi=new PlatformApi();
