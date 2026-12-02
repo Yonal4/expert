@@ -46,7 +46,7 @@ const gmailFetcher:typeof fetch=async(input,init={})=>{
 const gmail=new GoogleGmailAdapter(gmailFetcher,{GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret'});
 assert.equal(gmail.isConfigured(),true);
 const authUrl=new URL(gmail.buildAuthorizationUrl({state:'synthetic-state',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',scopes:[...gmailScopes],codeVerifier:'synthetic-verifier',forceConsent:true}));
-assert.equal(authUrl.origin,'https://accounts.google.com');assert.equal(authUrl.searchParams.get('access_type'),'offline');assert.equal(authUrl.searchParams.get('prompt'),'consent');assert.equal(authUrl.searchParams.get('code_challenge_method'),'S256');
+assert.equal(authUrl.origin,'https://accounts.google.com');assert.equal(authUrl.searchParams.get('access_type'),'offline');assert.equal(authUrl.searchParams.get('prompt'),'select_account consent');assert.equal(authUrl.searchParams.get('code_challenge_method'),'S256');
 const gmailTokens=await gmail.exchangeCode({code:'synthetic-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',requestedScopes:[...gmailScopes]});
 assert.equal(gmailTokens.refreshToken,'gmail-refresh');assert.equal(gmailTokens.scopes.includes('https://www.googleapis.com/auth/gmail.metadata'),true);
 const mailbox=await gmail.getAccount(gmailTokens);assert.equal(mailbox.email,'synthetic@example.test');
