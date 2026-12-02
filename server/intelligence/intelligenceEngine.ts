@@ -172,6 +172,42 @@ export const COMMON_OUTPUT_RESPONSE_SCHEMA = {
   ],
 };
 
+export const CommonIntelligenceResponseZodSchema = z.object({
+  industry:z.enum(['trade','insurance','medical','finance']), task_type:z.string().min(1).max(160), jurisdiction:z.string().nullable(),
+  status:z.enum(['needs_information','ready_for_review','escalated','cannot_determine']), summary:z.string().min(1).max(4000),
+  extracted_fields:z.array(z.object({field_name:z.string().min(1),extracted_value:z.string(),source_document:z.string().min(1),
+    page_or_section:z.string().min(1),evidence_text:z.string().min(1),confidence:z.enum(['high','medium','low'])}).strict()).max(250),
+  findings:z.array(z.object({description:z.string().min(1),severity:z.enum(['info','warning','high','critical']),related_fields:z.array(z.string()),evidence:z.string(),recommended_next_step:z.string()}).strict()).max(250),
+  missing_information:z.array(z.string()).max(250),
+  evidence:z.array(z.object({source_document:z.string().min(1),page_or_section:z.string().min(1),excerpt:z.string().min(1)}).strict()).max(500),
+  recommended_actions:z.array(z.string()).max(100),confidence:z.enum(['high','medium','low']),human_review_required:z.boolean(),
+  human_decisions:z.array(z.string()).max(0),escalation_reason:z.string().nullable(),
+}).strict();
+export const INDUSTRY_OUTPUT_ZOD_SCHEMAS = {
+  trade:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('trade')}).strict(),
+  insurance:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('insurance')}).strict(),
+  medical:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('medical')}).strict(),
+  finance:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('finance')}).strict(),
+};
+function industryOutputSchema(industry:ContractIndustry) { return INDUSTRY_OUTPUT_ZOD_SCHEMAS[industry]; }
+function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:SharedIntelligenceRequest):boolean {
+  const docs=new Map(req.documents.map(doc=>[doc.fileName,doc]));
+  const pageValid=(doc:IntelligenceDocumentInput,page:string)=>{
+    if(/^(not specified|not stated|unknown)$/i.test(page.trim())) return true;
+    if(doc.contentText.toLowerCase().includes(page.toLowerCase())) return true;
+    const number=page.match(/(?:page|p\\.?|image)\\s*#?\\s*(\\d+)/i);
+    return Boolean(doc.media&&number&&doc.media.pageCount&&Number(number[1])<=doc.media.pageCount);
+  };
+  for(const field of raw.extracted_fields??[]){const doc=docs.get(field.source_document);
+    if(!doc||!pageValid(doc,field.page_or_section))return false;
+    if(!doc.media&&!doc.contentText.toLowerCase().includes(field.evidence_text.toLowerCase()))return false;
+  }
+  for(const evidence of raw.evidence??[]){const doc=docs.get(evidence.source_document);
+    if(!doc||!pageValid(doc,evidence.page_or_section))return false;
+    if(!doc.media&&!doc.contentText.toLowerCase().includes(evidence.excerpt.toLowerCase()))return false;
+  }
+  return true;
+}
 const DEFAULT_STABLE_GEMINI_MODEL = 'gemini-4-hydrogen';
 const GEMINI_TIMEOUT_MS = 45000;
 const MODEL_ID_PATTERN = /^gemini-[a-z0-9.-]+$/i;
