@@ -16,7 +16,8 @@ values('25000000-0000-4000-8000-000000000001',current_setting('test.integration_
  ('25000000-0000-4000-8000-000000000003',current_setting('test.integration_org_a')::uuid,'shopify','connected');
 update public.integration_connections set external_account_ref='store-a.myshopify.com' where id='25000000-0000-4000-8000-000000000003';
 insert into public.integration_credentials(organization_id,connection_id,provider_id,envelope_version,key_id,encrypted_access_token)
-values(current_setting('test.integration_org_a')::uuid,'25000000-0000-4000-8000-000000000001','google-drive',1,'test','synthetic-ciphertext');
+values(current_setting('test.integration_org_a')::uuid,'25000000-0000-4000-8000-000000000001','google-drive',1,'test','synthetic-ciphertext'),
+ (current_setting('test.integration_org_a')::uuid,'25000000-0000-4000-8000-000000000003','shopify',1,'test','synthetic-shopify-ciphertext');
 select set_config('request.jwt.claims','{"sub":"15000000-0000-4000-8000-000000000001","email":"int-admin-a@example.test","role":"authenticated"}',true);
 set local role authenticated;
 do $$
