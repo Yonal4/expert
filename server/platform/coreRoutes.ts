@@ -598,7 +598,7 @@ router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequir
   const [workflow,runs,documents,sharedTasks,reviews]=await Promise.all([
     rest(table+'?select=*&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&limit=1',ctx),
     rest('industry_ai_runs?select=id,industry,task_type,jurisdiction,source_document_ids,knowledge_source_ids,model_name,contract_version,output,status,human_review_required,actor_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=20',ctx),
-    rest('documents?select=id,file_name,media_type,scan_status,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx),
+    rest('documents?select=id,file_name,media_type,scan_status,extracted_text,extraction_status,scanned_at,extraction_page_count,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx),
     rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,assigned_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
     rest('human_reviews?select=id,summary,status,requested_at,reviewed_at,evidence&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=requested_at.desc&limit=100',ctx)
   ]);
