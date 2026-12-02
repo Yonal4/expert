@@ -75,6 +75,7 @@ const driveAdapter=new GoogleWorkspaceAdapter('google-drive',googleWorkspaceFetc
 assert.equal(driveAdapter.isConfigured(),true);
 const driveTokens=await driveAdapter.exchangeCode({code:'synthetic-drive-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/google-drive',requestedScopes:[...driveAdapter.requiredScopes]});
 assert.equal((await driveAdapter.getAccount(driveTokens)).email,'synthetic@example.test');
+const driveAuth=new URL(driveAdapter.buildAuthorizationUrl({state:'synthetic',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/google-drive',scopes:[...driveAdapter.requiredScopes]}));assert.equal(driveAuth.searchParams.get('prompt'),'select_account');
 const driveResources=await driveAdapter.listResources(driveTokens);assert.equal(driveResources.length,1);assert.equal(driveResources[0].name,'Synthetic invoice.pdf');assert.equal('content' in driveResources[0],false);
 const driveSync=await driveAdapter.sync({organizationId:'00000000-0000-4000-8000-000000000001',connectionId:'00000000-0000-4000-8000-000000000002',tokens:driveTokens});
 assert.equal(driveSync.records[0].recordType,'drive_file_metadata');
