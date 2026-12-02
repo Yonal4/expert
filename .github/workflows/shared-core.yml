@@ -58,6 +58,8 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020006_document_extraction_and_case_progress.sql
       - name: Apply integration framework migration
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020008_integration_framework.sql
+      - name: Apply integration revocation audit migration
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020009_integration_revocation_audit.sql
       - name: Verify integration tenant boundaries
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/integration_tenant_isolation.sql
       - name: Verify tenant isolation and task permissions
