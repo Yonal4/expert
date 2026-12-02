@@ -15,7 +15,6 @@ type GoogleWorkspaceProviderId='google-drive'|'google-calendar';
 const config={
  'google-drive':{
   scopes:[...baseScopes,'https://www.googleapis.com/auth/drive.metadata.readonly'],
-  endpoint:'https://www.googleapis.com/drive/v3/files',
   async list(accessToken:string,fetcher:typeof fetch){
    const url=new URL('https://www.googleapis.com/drive/v3/files');url.searchParams.set('pageSize','10');url.searchParams.set('orderBy','modifiedTime desc');url.searchParams.set('q','trashed = false');url.searchParams.set('fields','files(id,name,mimeType,modifiedTime,webViewLink),nextPageToken');
    const response=await fetcher(url,{headers:{Authorization:'Bearer '+accessToken},signal:AbortSignal.timeout(15000)});if(!response.ok)throw Object.assign(new Error('Google Drive file listing failed.'),{status:response.status,retryAfter:response.headers.get('retry-after')??undefined});
@@ -24,7 +23,6 @@ const config={
  },
  'google-calendar':{
   scopes:[...baseScopes,'https://www.googleapis.com/auth/calendar.events.readonly'],
-  endpoint:'https://www.googleapis.com/calendar/v3/calendars/primary/events',
   async list(accessToken:string,fetcher:typeof fetch){
    const url=new URL('https://www.googleapis.com/calendar/v3/calendars/primary/events');url.searchParams.set('maxResults','10');url.searchParams.set('singleEvents','true');url.searchParams.set('orderBy','startTime');url.searchParams.set('timeMin',new Date().toISOString());
    const response=await fetcher(url,{headers:{Authorization:'Bearer '+accessToken},signal:AbortSignal.timeout(15000)});if(!response.ok)throw Object.assign(new Error('Google Calendar event listing failed.'),{status:response.status,retryAfter:response.headers.get('retry-after')??undefined});
@@ -81,7 +79,7 @@ export class GoogleWorkspaceAdapter implements ConnectorAdapter {
  }
  async verifyWebhook():Promise<{deliveryId:string}>{throw new Error('Google Workspace push notifications are not enabled for this adapter.');}
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord{
-  const record=driveFileSchema.safeParse(input.record),event=record.success?null:calendarEventSchema.parse(input.record),external=record.success?record.data:event!;
+  const external=this.providerId==='google-drive'?driveFileSchema.parse(input.record):calendarEventSchema.parse(input.record);
   return NormalizedExternalRecordSchema.parse({organizationId:input.organizationId,providerId:this.provider.id,externalId:external.id,recordType:this.providerId==='google-drive'?'drive_file_metadata':'calendar_event',sourceMetadata:{provider:'Google Workspace API'},payload:external});
  }
  async sync(input:{organizationId:string;connectionId:string;cursor?:string;tokens?:OAuthTokens;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>{
