@@ -1076,6 +1076,36 @@ router.post('/organizations/:orgId/improvement/prompts/:promptId/rollback',authR
   res.status(201).json({approvalId:uuid(approval,'Release approval ID'),action:'rollback'});
 }));
 
+router.post('/integrations/shopify/webhooks/privacy',asyncHandler(async(req,res)=>{
+ const rawBody=(req as PlatformRequest).rawBody??(Buffer.isBuffer(req.body)?req.body:undefined);
+ if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Shopify privacy webhook body is missing or too large.');
+ const topic=String(req.headers['x-shopify-topic']??'').toLowerCase(),shopHeader=String(req.headers['x-shopify-shop-domain']??'');
+ if(!shopifyAdapter.isConfigured())throw new HttpError(503,'Shopify webhook verification is not configured.');
+ if(!['customers/data_request','customers/redact','shop/redact'].includes(topic))throw new HttpError(400,'Unexpected Shopify privacy webhook topic.');
+ let shop:string,payload:JsonObject;try{shop=normalizeShopifyDomain(shopHeader);payload=bodyObject(JSON.parse(rawBody.toString('utf8')));const payloadShop=normalizeShopifyDomain(String(payload.myshopify_domain??payload.shop_domain??''));if(payloadShop!==shop)throw new Error('Shop mismatch');}catch{throw new HttpError(400,'Shopify privacy webhook store identity is invalid.');}
+ try{await shopifyAdapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':String(req.headers['x-shopify-hmac-sha256']??''),'x-shopify-webhook-id':String(req.headers['x-shopify-webhook-id']??'')},body:rawBody});}catch{throw new HttpError(401,'Shopify privacy webhook signature or delivery ID is invalid.');}
+ const deliveryId=String(req.headers['x-shopify-webhook-id']??''),digest=crypto.createHash('sha256').update(rawBody).digest('hex');
+ const connections=await serviceRest('/rest/v1/integration_connections?select=id,organization_id&provider_id=eq.shopify&external_account_ref=eq.'+encodeURIComponent(shop));
+ if(Array.isArray(connections))for(const item of connections as JsonObject[]){
+  const org=String(item.organization_id),connectionId=String(item.id);
+  const saved=await serviceRest('/rest/v1/integration_webhook_events?on_conflict=organization_id,connection_id,delivery_id',{organization_id:org,connection_id:connectionId,provider_id:'shopify',delivery_id:deliveryId,payload_sha256:digest,status:'received'},'POST','resolution=ignore-duplicates,return=representation');
+  if(!Array.isArray(saved)||!saved.length)continue;
+  if(topic==='customers/redact'){
+   const customer=payload.customer&&typeof payload.customer==='object'?payload.customer as JsonObject:{};
+   const customerId=String(customer.id??payload.customer_id??'');
+   if(customerId)await serviceRest('/rest/v1/integration_external_records?organization_id=eq.'+org+'&provider_id=eq.shopify&external_id=in.('+encodeURIComponent(customerId)+','+encodeURIComponent('gid://shopify/Customer/'+customerId)+')',undefined,'DELETE');
+  }
+  if(topic==='shop/redact'){
+   await serviceRest('/rest/v1/integration_external_records?organization_id=eq.'+org+'&provider_id=eq.shopify',undefined,'DELETE');
+   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connectionId,undefined,'DELETE');
+   await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connectionId,{status:'revoked',external_account_ref:null,last_error_code:null,updated_at:new Date().toISOString()},'PATCH','return=minimal');
+  }
+  await serviceRest('/rest/v1/integration_webhook_events?organization_id=eq.'+org+'&connection_id=eq.'+connectionId+'&delivery_id=eq.'+encodeURIComponent(deliveryId),{status:'processed',processed_at:new Date().toISOString()},'PATCH','return=minimal');
+  await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,connection_id:connectionId,provider_id:'shopify',action:topic==='shop/redact'?'disconnected':'webhook_received',outcome:'success',summary:topic==='shop/redact'?'Shopify shop-redact request processed; organization-scoped Shopify records and credentials were erased.':'Shopify privacy request processed; no customer personal fields are retained in EXPERTOS.',metadata:{topic,delivery_hash:crypto.createHash('sha256').update(deliveryId).digest('hex')}},'POST','return=minimal');
+  if(topic==='shop/redact')await serviceRest('/rest/v1/audit_events',{organization_id:org,action:'integration.shop_data_erased',entity_type:'integration_connection',entity_id:connectionId,metadata:{provider_id:'shopify',source:'shop_redact_webhook'}},'POST','return=minimal');
+ }
+ res.status(202).json({accepted:true,topic,matchedConnections:Array.isArray(connections)?connections.length:0,customerPersonalDataStored:false});
+}));
 router.post('/integrations/shopify/webhooks/app-uninstalled',asyncHandler(async(req,res)=>{
  const rawBody=(req as PlatformRequest).rawBody??(Buffer.isBuffer(req.body)?req.body:undefined);
  if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Shopify webhook body is missing or too large.');
