@@ -7,7 +7,7 @@ type ProviderData = Record<string,string>;
 type QueryValue = string | string[] | undefined;
 const SHOPIFY_PROVIDER = integrationProvider('shopify') as IntegrationProvider;
 const DEFAULT_API_VERSION = '2026-10';
-const requiredScopes = ['read_products','read_orders','read_inventory','read_locations','read_shop'] as const;
+const requiredScopes = ['read_products','read_orders','read_inventory','read_locations'] as const;
 const allowedScopes = [...requiredScopes,'read_customers'] as const;
 
 export function normalizeShopifyDomain(value:string):string {
