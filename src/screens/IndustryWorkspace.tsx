@@ -1,8 +1,9 @@
 import React,{useCallback,useEffect,useMemo,useState} from 'react';
 import {INDUSTRY_MODULES} from '../../shared/industryDomains';
 import {platformApi,type Industry,type Role,type Row} from '../services/platformApi';
+import {downloadIndustryReport} from '../services/industryReport';
 
-type Props={orgId:string;industry:Industry;role:Role;cases:Row[]};
+type Props={orgId:string;orgName:string;industry:Industry;role:Role;cases:Row[]};
 type WorkspaceData={workflow:Row|null;runs:Row[];documents:Row[];sharedTasks:Row[];reviews:Row[];module:Row};
 const jsonFields:Record<Industry,string[]>={trade:['documentChecklist','exceptions'],claims:['policyReferences'],medical:['codingSuggestions'],finance:['transactionCategories','taxResearchSources']};
 const listFields:Record<Industry,string[]>={trade:['requiredDocuments'],claims:['missingEvidence'],medical:['denialCodes','missingBillingEvidence'],finance:[]};
@@ -15,7 +16,7 @@ const fields:Record<Industry,Array<{key:string;label:string;type?:string}>>={
 const stages:Record<Industry,string[]>={trade:['intake','document_collection','comparison','exception_review','ready_for_human_review','closed'],claims:['intake','evidence_collection','specialist_review','decision_pending','closed'],medical:['intake','completeness_check','eligibility_support','denial_analysis','qualified_review','appeal_preparation','closed'],finance:['intake','extraction','categorization','reconciliation','tax_research','professional_review','closed']};
 const pretty=(s:string)=>s.replaceAll('_',' ');
 const docsFor:Record<Industry,string[]>={trade:INDUSTRY_MODULES.trade.documentTypes,claims:INDUSTRY_MODULES.claims.documentTypes,medical:INDUSTRY_MODULES.medical.documentTypes,finance:INDUSTRY_MODULES.finance.documentTypes};
-export function IndustryWorkspace({orgId,industry,role,cases}:Props){
+export function IndustryWorkspace({orgId,orgName,industry,role,cases}:Props){
  const module=INDUSTRY_MODULES[industry], eligible=useMemo(()=>cases.filter(c=>c.industry===industry),[cases]);
  const [caseId,setCaseId]=useState(''),[data,setData]=useState<WorkspaceData|null>(null),[draft,setDraft]=useState<Row>({}),[jurisdiction,setJurisdiction]=useState('');
  const [loading,setLoading]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -110,7 +111,7 @@ export function IndustryWorkspace({orgId,industry,role,cases}:Props){
    <section className="pc-card"><div className="iw-heading"><div><h3>Shared case documents</h3><p>Uploads stay private and quarantined until the connected scanner verifies the file and returns extracted text. The workspace checks for completed scans automatically.</p></div><label className="pc-secondary">Upload<input type="file" hidden accept=".pdf,.png,.jpg,.jpeg,.txt,.csv,.xlsx" onChange={e=>{const file=e.currentTarget.files?.[0];if(file)void upload(file);e.currentTarget.value=''}}/></label></div>
     <div className="iw-documents">{data.documents.map(doc=><article key={doc.id}><div><strong>{doc.fileName}</strong><small>{pretty(doc.scanStatus)} · {pretty(doc.extractionStatus??'pending')} text · version {doc.currentVersion}</small></div>{doc.scanStatus==='clean'&&<><select aria-label={'Document type for '+doc.fileName} value={sourceType[doc.id]??docsFor[industry][0]} onChange={e=>setSourceType(v=>({...v,[doc.id]:e.target.value}))}>{docsFor[industry].map(t=><option key={t}>{t}</option>)}</select><details><summary>Verified extracted text</summary><pre className="iw-extracted-text">{doc.extractedText||'Extraction has not completed.'}</pre></details></>}</article>)}{!data.documents.length&&<p className="pc-muted">No documents attached to this case.</p>}</div>
    </section>
-   <section className="pc-card"><h3>AI workflow analysis</h3><p>Analysis is advisory, cites attached documents and exact-jurisdiction approved knowledge, and always creates a human review and shared task.</p>
+   <section className="pc-card"><div className="iw-heading"><div><h3>AI workflow analysis</h3><p>Analysis is advisory, cites attached documents and exact-jurisdiction approved knowledge, and always creates a human review and shared task.</p></div><button className="pc-secondary" disabled={!data.runs.length} onClick={()=>{const caseRecord=eligible.find(c=>c.id===caseId);if(caseRecord)downloadIndustryReport({organizationName:orgName,industry:module.title,caseRecord,workflow:data.workflow,documents:data.documents,runs:data.runs,reviews:data.reviews,tasks:data.sharedTasks});}}>Download report</button></div>
     <form className="iw-form" onSubmit={e=>{e.preventDefault();void analyze()}}><label>Workflow task<select value={taskType} onChange={e=>setTaskType(e.target.value)}>{module.workflowTypes.map(w=><option key={w} value={w}>{pretty(w)}</option>)}</select></label>
      <button className="pc-primary" disabled={busy||!data.documents.some(d=>d.scanStatus==='clean'&&d.extractionStatus==='complete'&&String(d.extractedText??'').trim())}>Run analysis</button></form>
     {analysis&&<div className="iw-analysis"><h4>{pretty(String(analysis.status??'analysis'))} · Human review required</h4><p>{analysis.summary}</p>{analysis.findings?.length>0&&<ul>{analysis.findings.map((f:Row,i:number)=><li key={i}><strong>{pretty(f.severity)}:</strong> {f.description} <small>{f.evidence}</small></li>)}</ul>}
