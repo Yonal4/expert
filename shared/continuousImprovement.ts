@@ -6,7 +6,7 @@ export const FeedbackCreateSchema = z.object({
   industry:ImprovementIndustrySchema, workflowType:z.string().trim().min(1).max(160),
   fieldKey:z.string().trim().min(1).max(160),
   feedbackType:z.enum(['correction','suggestion_approved','suggestion_rejected']),
-  correctedValue:z.unknown().optional(), rationale:z.string().trim().min(3).max(3000),
+  correctedValue:z.string().trim().min(1).max(4000).optional(), rationale:z.string().trim().min(3).max(3000),
 }).strict().superRefine((v,ctx)=>{
   if(v.feedbackType==='correction'&&v.correctedValue===undefined)ctx.addIssue({code:'custom',path:['correctedValue'],message:'A correction value is required.'});
 });
