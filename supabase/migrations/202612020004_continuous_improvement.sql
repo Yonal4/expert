@@ -159,6 +159,7 @@ begin
   raise exception 'insufficient organization role' using errcode='42501';
  end if;
  if target_status not in ('approved','rejected') then raise exception 'invalid review status' using errcode='22023'; end if;
+ if target_notes is null or char_length(trim(target_notes))<3 or char_length(target_notes)>2000 then raise exception 'review rationale is required' using errcode='22023'; end if;
  update public.improvement_feedback set status=target_status,review_notes=left(trim(target_notes),2000),
   reviewed_by=auth.uid(),reviewed_at=now()
  where organization_id=target_org_id and id=target_feedback_id and status='submitted'
@@ -189,7 +190,10 @@ begin
  if target_action='activate' then
   if target.status<>'draft' or target_eval_run_id is null or not exists(
    select 1 from public.improvement_evaluation_runs e where e.organization_id=target_org_id and e.id=target_eval_run_id
-    and e.candidate_prompt_version_id=target.id and e.industry=target.industry and e.status='passed'
+    and e.candidate_prompt_version_id=target.id and e.industry=target.industry and e.status='passed' and e.case_count>=5
+    and coalesce((e.metrics->>'accuracyDelta')::numeric,-1)>=0
+    and coalesce((e.metrics->>'candidateValidationErrorRate')::numeric,1)<=coalesce((e.metrics->>'baselineValidationErrorRate')::numeric,0)
+    and (select count(*) from public.improvement_evaluation_cases c where c.organization_id=target_org_id and c.industry=target.industry)>=5
   ) then raise exception 'a passing evaluation of this draft is required' using errcode='22023'; end if;
  else
   if not exists(select 1 from public.improvement_release_approvals a where a.organization_id=target_org_id
@@ -212,5 +216,42 @@ begin
 end $$;
 revoke all on function public.transition_improvement_prompt(uuid,uuid,uuid,text,text) from public;
 grant execute on function public.transition_improvement_prompt(uuid,uuid,uuid,text,text) to authenticated;
+
+
+create or replace function public.protect_improvement_prompt_identity()
+returns trigger language plpgsql set search_path=public,pg_temp as $
+begin
+ if new.organization_id<>old.organization_id or new.industry<>old.industry or new.version<>old.version or new.created_by<>old.created_by then
+  raise exception 'prompt version tenant and identity fields are immutable' using errcode='42501';
+ end if;
+ return new;
+end $;
+create trigger improvement_prompt_identity_guard before update on public.improvement_prompt_versions
+for each row execute function public.protect_improvement_prompt_identity();
+
+create or replace function public.audit_improvement_submission()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $
+begin
+ if tg_table_name='improvement_feedback' then
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+   values(new.organization_id,new.submitted_by,'improvement_feedback.submitted','improvement_feedback',new.id,
+    jsonb_build_object('industry',new.industry,'feedback_type',new.feedback_type,'field_key',new.field_key));
+ elsif tg_table_name='improvement_prompt_versions' then
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+   values(new.organization_id,new.created_by,'improvement_prompt.draft_created','improvement_prompt_version',new.id,
+    jsonb_build_object('industry',new.industry,'version',new.version));
+ elsif tg_table_name='improvement_evaluation_runs' then
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+   values(new.organization_id,new.created_by,'improvement_evaluation.completed','improvement_evaluation_run',new.id,
+    jsonb_build_object('industry',new.industry,'status',new.status,'case_count',new.case_count));
+ end if;
+ return new;
+end $;
+create trigger improvement_feedback_audit after insert on public.improvement_feedback
+for each row execute function public.audit_improvement_submission();
+create trigger improvement_prompt_audit after insert on public.improvement_prompt_versions
+for each row execute function public.audit_improvement_submission();
+create trigger improvement_evaluation_audit after insert on public.improvement_evaluation_runs
+for each row execute function public.audit_improvement_submission();
 
 commit;
