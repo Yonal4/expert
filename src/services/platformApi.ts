@@ -80,6 +80,14 @@ class PlatformApi {
   async industryKnowledge(orgId:string,industry:Industry,jurisdiction:string){const query=new URLSearchParams({jurisdiction});return this.request<Row>(`/organizations/${orgId}/industries/${industry}/knowledge?${query}`);}
   async createIndustryKnowledge(orgId:string,industry:Industry,input:Row){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/knowledge`,{method:'POST',body:JSON.stringify(input)});}
   async updateIndustryKnowledge(orgId:string,industry:Industry,id:string,status:'approved'|'retired'){return this.request<Row>(`/organizations/${orgId}/industries/${industry}/knowledge/${id}`,{method:'PATCH',body:JSON.stringify({status})});}
+  async improvement(orgId:string){return this.request<Row>(`/organizations/${orgId}/improvement`);}
+  async improvementRuns(orgId:string){return this.request<{runs:Row[]}>(`/organizations/${orgId}/improvement/ai-runs`);}
+  async submitImprovementFeedback(orgId:string,input:Row){return this.request<Row>(`/organizations/${orgId}/improvement/feedback`,{method:'POST',body:JSON.stringify(input)});}
+  async reviewImprovementFeedback(orgId:string,id:string,input:{status:'approved'|'rejected';reviewNotes:string}){return this.request<Row>(`/organizations/${orgId}/improvement/feedback/${id}`,{method:'PATCH',body:JSON.stringify(input)});}
+  async createPromptVersion(orgId:string,input:Row){return this.request<Row>(`/organizations/${orgId}/improvement/prompts`,{method:'POST',body:JSON.stringify(input)});}
+  async evaluatePromptVersion(orgId:string,input:{industry:Industry;promptVersionId:string}){return this.request<Row>(`/organizations/${orgId}/improvement/evaluations`,{method:'POST',body:JSON.stringify(input)});}
+  async releasePromptVersion(orgId:string,id:string,input:{evaluationRunId:string;rationale:string}){return this.request<Row>(`/organizations/${orgId}/improvement/prompts/${id}/release`,{method:'POST',body:JSON.stringify(input)});}
+  async rollbackPromptVersion(orgId:string,id:string,input:{rationale:string}){return this.request<Row>(`/organizations/${orgId}/improvement/prompts/${id}/rollback`,{method:'POST',body:JSON.stringify(input)});}
   async audit(orgId:string){return this.request<{events:Row[]}>(`/organizations/${orgId}/audit-events`);}
   async signOut(){this.setToken(null);}
 }

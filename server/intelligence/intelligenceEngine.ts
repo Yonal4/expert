@@ -46,6 +46,8 @@ export interface SharedIntelligenceRequest {
   approvedKnowledge: IntelligenceKnowledgeInput[];
   deterministicValidations?: IntelligenceValidationInput[];
   conversationHistory?: Array<{ role: 'user' | 'expert_ai'; content: string }>;
+  systemPromptOverride?: string;
+  domainConfigOverride?: Record<string, unknown>;
 }
 
 const INJECTION_PATTERNS: RegExp[] = [
@@ -455,7 +457,7 @@ export async function runSharedIntelligencePipeline(
     model,
     contents: [{role:'user',parts:[{text:prompt},...mediaParts]}],
     config: {
-      systemInstruction: config.systemPrompt + '\n\nDOMAIN SAFETY REQUIREMENTS:\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].aiInstruction + '\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].jurisdictionRule + '\nIf jurisdiction is null or UNSPECIFIED, do not give jurisdiction-specific rules or recommendations; state that they cannot be determined from the provided context. All industry analysis is advisory and requires a human reviewer.',
+      systemInstruction: (req.systemPromptOverride ?? config.systemPrompt) + (req.domainConfigOverride ? '\n\nVERSIONED ORGANIZATION DOMAIN CONFIGURATION:\n' + JSON.stringify(req.domainConfigOverride) : '') + '\n\nDOMAIN SAFETY REQUIREMENTS:\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].aiInstruction + '\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].jurisdictionRule + '\nIf jurisdiction is null or UNSPECIFIED, do not give jurisdiction-specific rules or recommendations; state that they cannot be determined from the provided context. All industry analysis is advisory and requires a human reviewer.',
       responseMimeType: 'application/json',
       responseSchema: COMMON_OUTPUT_RESPONSE_SCHEMA,
       abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
