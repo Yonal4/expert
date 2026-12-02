@@ -55,7 +55,7 @@ begin
  if (select count(*) from public.improvement_evaluation_cases where organization_id=current_setting('test.improve_org_a')::uuid)<>1 then
   raise exception 'approved correction should materialize exactly one evaluation case';
  end if;
- if (select expected_value from public.improvement_evaluation_cases where approved_feedback_id='61000000-0000-4000-8000-000000000001')<>'"125.00"'::jsonb then
+ if (select expected_value from public.improvement_evaluation_cases where approved_feedback_id='61000000-0000-4000-8000-000000000001')<>125.00::jsonb then
   raise exception 'evaluation case must use the supervisor-approved correction';
  end if;
  perform public.review_improvement_feedback(current_setting('test.improve_org_a')::uuid,
