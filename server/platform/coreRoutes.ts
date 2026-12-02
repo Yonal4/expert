@@ -37,10 +37,10 @@ function integrationOAuthRedirectUri(providerId:string):string{
  const callback='/api/v1/integrations/oauth/callback',index=configured.pathname.lastIndexOf(callback);
  if(index<0)return configured.toString();
  const prefix=configured.pathname.slice(0,index+callback.length),suffix=configured.pathname.slice(prefix.length);
- if(!suffix||new RegExp('^/[a-z0-9-]+configured.pathname=prefix+'/'+providerId;
+ const suffixProvider=suffix.length>1&&suffix[0]==='/'&&!suffix.slice(1).includes('/')&&/^[a-z0-9-]+$/.test(suffix.slice(1));
+ if(!suffix||suffixProvider)configured.pathname=prefix+'/'+providerId;
  return configured.toString();
 }
-
 function scanWebhookSecret(): string { return secret('DOCUMENT_SCAN_WEBHOOK_SECRET'); }
 function validateUploadSignature(mime:string,bytes:Buffer):void {
  const ascii=bytes.toString('latin1',0,Math.min(bytes.length,8));
