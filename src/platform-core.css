@@ -333,3 +333,5 @@ tbody tr:hover{background:#fbfdfd}
  .pc-stats{grid-template-columns:1fr 1fr}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}}
+
+.pc-integration-entry{width:100%;display:flex;align-items:center;gap:16px;text-align:left;padding:18px 20px;margin:0 0 18px;cursor:pointer}.pc-integration-entry-icon{width:42px;height:42px;display:grid;place-items:center;background:#e7f5f2;color:#0f766e;border-radius:12px;flex:none}.pc-integration-entry>span:nth-child(2){display:grid;gap:4px;flex:1}.pc-integration-entry strong{color:#122a2b;font-size:14px}.pc-integration-entry small{color:#64748b;font-size:12px;line-height:1.5}.pc-integration-entry .pc-text-button{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}@media(max-width:640px){.pc-integration-entry{align-items:flex-start;flex-wrap:wrap}.pc-integration-entry .pc-text-button{margin-left:58px}}
