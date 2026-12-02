@@ -22,9 +22,12 @@ begin
  if (select count(*) from public.integration_connections)<>1 then raise exception 'organization A should see only its own connection';end if;
  begin perform * from public.integration_credentials;raise exception 'credential table unexpectedly readable';exception when insufficient_privilege then null;end;
  if not public.disconnect_integration(current_setting('test.integration_org_a')::uuid,'google-drive') then raise exception 'administrator disconnect did not find connection';end if;
- if exists(select 1 from public.integration_credentials where organization_id=current_setting('test.integration_org_a')::uuid) then raise exception 'local credential remained after disconnect';end if;
+ if (select status from public.integration_connections where provider_id='google-drive')<>'disconnected' then raise exception 'administrator disconnect status was not recorded';end if;
 end $$;
 reset role;
+do $ begin
+ if exists(select 1 from public.integration_credentials where organization_id=current_setting('test.integration_org_a')::uuid) then raise exception 'local credential remained after disconnect';end if;
+end $;
 select set_config('request.jwt.claims','{"sub":"15000000-0000-4000-8000-000000000002","email":"int-admin-b@example.test","role":"authenticated"}',true);
 set local role authenticated;
 do $$
