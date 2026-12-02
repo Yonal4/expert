@@ -675,9 +675,10 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     documents.push({id:documentId,fileName,classification,contentText,media});
     const submittedFacts=Array.isArray(d.facts)?d.facts.slice(0,50):[];
     const facts=submittedFacts.map(f=>{
-      const fact=bodyObject(f),evidenceText=text(fact.evidenceText,'Fact evidence',1,500);
-      if(!contentText.toLowerCase().includes(evidenceText.toLowerCase()))throw new HttpError(400,'A fact evidence excerpt must occur in its supplied source text.');
-      return {fieldName:text(fact.fieldName,'Fact field',1,120),value:text(fact.value,'Fact value',1,500),sourceDocumentId:documentId,sourceDocument:fileName,
+      const fact=bodyObject(f),evidenceText=text(fact.evidenceText,'Fact evidence',1,500),value=text(fact.value,'Fact value',1,500);
+      const norm=(v:string)=>v.toLowerCase().replace(/[^a-z0-9.]/g,'');
+      if(!contentText.toLowerCase().includes(evidenceText.toLowerCase())||!norm(evidenceText).includes(norm(value)))throw new HttpError(400,'A fact value and evidence excerpt must both be present in the verified source text.');
+      return {fieldName:text(fact.fieldName,'Fact field',1,120),value,sourceDocumentId:documentId,sourceDocument:fileName,
         pageOrSection:text(fact.pageOrSection,'Page or section',1,120),evidenceText};
     });
     ruleDocs.push({id:documentId,fileName,classification,scanStatus:'clean',facts});
