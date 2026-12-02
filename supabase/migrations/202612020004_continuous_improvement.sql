@@ -136,7 +136,7 @@ using(public.is_org_member(organization_id));
 create or replace function public.materialize_approved_improvement_case()
 returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
 begin
- if old.status='submitted' and new.status='approved' then
+ if old.status='submitted' and new.status='approved'\n    and new.feedback_type in ('correction','suggestion_approved')\n    and (new.corrected_value is not null or new.feedback_type='suggestion_approved') then
   insert into public.improvement_evaluation_cases(
    organization_id,approved_feedback_id,industry,workflow_type,field_key,expected_value,evaluation_input,approved_by
   ) values(
