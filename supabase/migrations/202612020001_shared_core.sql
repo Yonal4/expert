@@ -547,8 +547,27 @@ values ('expertos-documents','expertos-documents',false,20971520,
   array['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
 on conflict (id) do update set public=false,file_size_limit=20971520;
 
+create or replace function public.can_access_document_storage(target_storage_key text)
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
+  select exists(
+    select 1
+    from public.document_versions v
+    join public.documents d on d.organization_id=v.organization_id and d.id=v.document_id
+    where v.storage_key=target_storage_key
+      and d.scan_status='clean'
+      and public.is_org_member(v.organization_id)
+  )
+$$;
+revoke all on function public.can_access_document_storage(text) from public,anon;
+grant execute on function public.can_access_document_storage(text) to authenticated;
+
+alter table storage.objects enable row level security;
+drop policy if exists expertos_storage_read on storage.objects;
+drop policy if exists expertos_storage_insert on storage.objects;
+drop policy if exists expertos_storage_update on storage.objects;
+drop policy if exists expertos_storage_delete on storage.objects;
 create policy expertos_storage_read on storage.objects for select to authenticated
-using (bucket_id='expertos-documents' and public.is_org_member((storage.foldername(name))[1]::uuid));
+using (bucket_id='expertos-documents' and public.can_access_document_storage(name));
 create policy expertos_storage_insert on storage.objects for insert to authenticated
 with check (bucket_id='expertos-documents'
   and public.is_org_member((storage.foldername(name))[1]::uuid)
