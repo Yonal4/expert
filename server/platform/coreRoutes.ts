@@ -377,11 +377,17 @@ router.get('/organizations/:orgId/integrations/:providerId/resources',authRequir
  const stored=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
  const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(stored.encrypted_access_token)),key),refreshToken:stored.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(stored.encrypted_refresh_token)),key):undefined,expiresAt:stored.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
  const providerData=providerId==='shopify'?{shop:normalizeShopifyDomain(String(connection.external_account_ref??''))}:undefined;
- const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,providerData,persist:async next=>{
-  await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
- }});
- const resources=await adapter.listResources(fresh,providerData);
- res.json({resources,contentIncluded:false,storedInExpertos:false});
+ try{
+  const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,providerData,persist:async next=>{
+   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
+  }});
+  const resources=await adapter.listResources(fresh,providerData);
+  res.json({resources,contentIncluded:false,storedInExpertos:false});
+ }catch(error){
+  const status=typeof error==='object'&&error!==null&&'status'in error?Number((error as {status:unknown}).status):0;
+  if(status===401||status===403){const nextStatus=status===401?'reauthorization_required':'degraded',errorCode=status===401?'provider_unauthorized':'provider_scope_denied';await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connection.id,{status:nextStatus,last_error_code:errorCode,last_error_at:new Date().toISOString()},'PATCH','return=minimal');throw new HttpError(status===401?409:403,providerId==='shopify'?(status===401?'Shopify authorization expired or was revoked. Reconnect this store.':'Shopify denied access. Review approved app scopes and customer-data permissions.'):'Provider authorization or permissions need attention.');}
+  throw error;
+ }
 }));
 router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
  const rawProvider=String(req.params.providerId??'unknown');
