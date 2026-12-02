@@ -7,6 +7,7 @@ import { ENV_CONFIG } from './server/config/env';
 import { authRouter } from './server/routes/authRoutes';
 import { orgRouter } from './server/routes/orgRoutes';
 import { workspaceRouter } from './server/routes/workspaceRoutes';
+import { createInMemoryRateLimiter } from './server/middleware/rateLimit';
 
 async function startServer() {
   const app = express();
@@ -18,6 +19,7 @@ async function startServer() {
     res.json({ status: 'ok', service: 'expertos-api' });
   });
 
+  app.use('/api/auth', createInMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 }));
   app.use('/api/auth', authRouter);
   app.use('/api/orgs', orgRouter);
   app.use('/api', workspaceRouter);
