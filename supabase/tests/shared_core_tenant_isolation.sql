@@ -65,13 +65,13 @@ select set_config('request.jwt.claims',
   '{"sub":"10000000-0000-4000-8000-000000000003","email":"operator-a@example.test","role":"authenticated"}',true);
 set local role authenticated;
 
-do $$
+do $
+declare
+  changed_rows integer;
 begin
-  begin
-    update public.tasks set title='unauthorized edit' where id='30000000-0000-4000-8000-000000000001';
-    raise exception 'operator task edit unexpectedly succeeded';
-  exception when insufficient_privilege then null;
-  end;
+  update public.tasks set title='unauthorized edit' where id='30000000-0000-4000-8000-000000000001';
+  get diagnostics changed_rows = row_count;
+  if changed_rows <> 0 then raise exception 'operator task edit unexpectedly succeeded'; end if;
   if not public.update_assigned_task_status(
     current_setting('test.org_a')::uuid,'30000000-0000-4000-8000-000000000001','in_progress'
   ) then raise exception 'assigned operator could not update task status'; end if;
