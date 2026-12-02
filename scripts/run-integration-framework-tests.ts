@@ -12,6 +12,7 @@ assert.equal(opaqueIdempotencyKey('x','delivery'),opaqueIdempotencyKey('x','deli
 assert.equal(recordIdempotencyKey('x',' id '),'x:id');assert.equal(boundedRetryDelay(1,'3'),3000);assert.equal(boundedRetryDelay(0,'Thu, 01 Jan 1970 00:00:05 GMT',0),5000);
 assert.throws(()=>assertNoConsequentialAction('tax_submission'));assert.doesNotThrow(()=>assertNoConsequentialAction('tax_submission','synthetic-supervisor'));
 assert.equal(new ConnectorRegistry().list().length,0);assert.equal(INTEGRATION_CATALOG.length>=20,true);assert.equal(integrationProvider('quickbooks-online')?.readiness,'framework_only');
+for(const id of ['gmail','google-drive','google-calendar','shopify','slack','microsoft-365','dropbox','quickbooks-online','dhl','fedex','ups'])assert.ok(integrationProvider(id),`Integration Center is missing ${id}.`);
 assert.equal(IntegrationConnectRequestSchema.safeParse({reason:'customer approved access',scopes:['read']}).success,true);assert.equal(IntegrationConnectRequestSchema.safeParse({reason:'ok',extra:true}).success,false);
 let calls=0;const result=await retryTransient(async()=>{calls++;if(calls<3)throw {status:503};return 'ok';},{maxAttempts:3,wait:async()=>{}});
 assert.equal(result,'ok');assert.equal(calls,3);
