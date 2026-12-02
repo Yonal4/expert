@@ -15,6 +15,7 @@ export interface ConnectorAdapter {
  exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string;requestedScopes?:string[]}):Promise<OAuthTokens>;
  refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal}):Promise<OAuthTokens>;
  getAccount?(tokens:OAuthTokens):Promise<{accountId:string;email?:string}>;
+ listResources?(tokens:OAuthTokens):Promise<Array<Record<string,unknown>>>;
  revoke(input:OAuthTokens):Promise<void>;
  verifyWebhook(input:{headers:Record<string,string|undefined>;body:Buffer}):Promise<{deliveryId:string}>;
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord;
