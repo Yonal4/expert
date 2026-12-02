@@ -401,7 +401,7 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
-  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
+  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\/\0-\x1f]/g,'_');
   const b=bodyObject(req.query);
   const org=await organization(ctx,id);const industry=oneOf(b.industry??org.primary_industry,'Industry',['trade','claims','medical','finance'] as const);
   if(!(org.enabled_industries as string[]).includes(industry))throw new HttpError(400,'This industry workspace is not enabled.');
@@ -422,7 +422,7 @@ router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,
   if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
-  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
+  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\/\0-\x1f]/g,'_');
   const existing=await rest(`documents?select=id,current_version,industry&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
   if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
   if((existing[0] as JsonObject).industry==='medical'&&!await healthcarePrivacyVerified(ctx,id))throw new HttpError(403,'Medical document versions are blocked until verified healthcare privacy controls are configured for this organization.');
@@ -453,7 +453,7 @@ async function documentMediaForGemini(ctx:PlatformContext,key:string,mimeType:st
   if(!response.ok)throw new HttpError(423,'The scanned source document could not be read from private storage.');
   const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength>14*1024*1024)throw new HttpError(413,'PDF or image is too large for inline Gemini analysis.');
   let pageCount:number|undefined;
-  if(mimeType==='application/pdf'){const header=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(bytes.length,2*1024*1024)));const match=header.match(/\\/Type\\s*\\/Pages\\b[\\s\\S]{0,512}?\\/Count\\s+(\\d+)/);if(match)pageCount=Number(match[1]);}
+  if(mimeType==='application/pdf'){const header=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(bytes.length,2*1024*1024)));const match=header.match(/\/Type\\s*\/Pages\\b[\\s\\S]{0,512}?\/Count\\s+(\\d+)/);if(match)pageCount=Number(match[1]);}
   return{mimeType,dataBase64:Buffer.from(bytes).toString('base64'),...(pageCount?{pageCount}:{})};
 }
 async function storageUpload(ctx:PlatformContext,key:string,mime:string,data:Buffer):Promise<void>{
@@ -623,7 +623,7 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Source document is not attached to this case.');
     const source=rows[0] as JsonObject;if(source.scan_status!=='clean')throw new HttpError(423,'Every analysis source must have a successful security scan.');
     const fileName=String(source.file_name),mediaType=String(source.media_type);
-    const media=/^(application\\/pdf|image\\/(jpeg|png|webp))$/i.test(mediaType)?await documentMediaForGemini(ctx,String(source.storage_key),mediaType):undefined;
+    const media=/^(application\/pdf|image\/(jpeg|png|webp))$/i.test(mediaType)?await documentMediaForGemini(ctx,String(source.storage_key),mediaType):undefined;
     if(!contentText&&!media)throw new HttpError(400,'Provide verified source text or attach a supported PDF/image source.');
     documents.push({id:documentId,fileName,classification,contentText,media});
     const submittedFacts=Array.isArray(d.facts)?d.facts.slice(0,50):[];
