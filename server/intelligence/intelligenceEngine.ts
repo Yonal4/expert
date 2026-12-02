@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { z } from 'zod';
 import {
   type CommonIntelligenceResponse,
   type ContractConfidence,
@@ -17,6 +18,7 @@ export interface IntelligenceDocumentInput {
   classification: string;
   contentText: string;
   extractedFactsSummary?: string;
+  media?: { mimeType: string; dataBase64: string; pageCount?: number };
 }
 
 export interface IntelligenceKnowledgeInput {
@@ -148,7 +150,9 @@ export const COMMON_OUTPUT_RESPONSE_SCHEMA = {
     },
     confidence: { type: Type.STRING },
     human_review_required: { type: Type.BOOLEAN },
+    human_decisions: { type: Type.ARRAY, items: { type: Type.STRING } },
     escalation_reason: { type: Type.STRING, nullable: true },
+    additionalProperties: false,
   },
   required: [
     'industry',
@@ -163,9 +167,23 @@ export const COMMON_OUTPUT_RESPONSE_SCHEMA = {
     'recommended_actions',
     'confidence',
     'human_review_required',
+    'human_decisions',
     'escalation_reason',
   ],
 };
+
+const DEFAULT_STABLE_GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_TIMEOUT_MS = 45000;
+const MODEL_ID_PATTERN = /^gemini-[a-z0-9.-]+$/i;
+
+export function resolveGeminiModel(industry: ContractIndustry): string {
+  const config = INDUSTRY_EXPERT_CONFIGS[industry];
+  const model = (process.env[config.modelEnvironmentKey] || process.env.GEMINI_MODEL_DEFAULT || DEFAULT_STABLE_GEMINI_MODEL).trim();
+  if (!MODEL_ID_PATTERN.test(model) || (/preview/i.test(model) && process.env.GEMINI_ALLOW_PREVIEW_MODELS !== 'true')) {
+    throw new Error('The configured Gemini model is invalid or preview-only.');
+  }
+  return model;
+}
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY || ENV_CONFIG.geminiApiKey;
@@ -179,8 +197,9 @@ function getClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: GEMINI_TIMEOUT_MS,
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'EXPERTOS-server',
       },
     },
   });
