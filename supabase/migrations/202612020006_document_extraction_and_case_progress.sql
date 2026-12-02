@@ -33,6 +33,10 @@ create or replace function public.advance_case_when_tasks_complete()
 returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
 begin
  if new.case_id is null then return new; end if;
+ if tg_op='INSERT' then
+  update public.cases set status='in_review' where organization_id=new.organization_id and id=new.case_id and status='awaiting_approval';
+  return new;
+ end if;
  if new.status='completed' and old.status is distinct from new.status and not exists(
   select 1 from public.tasks t where t.organization_id=new.organization_id and t.case_id=new.case_id and t.status<>'completed'
  ) then
@@ -44,7 +48,8 @@ begin
  end if;
  return new;
 end $$;
-create trigger tasks_advance_case_progress after update of status on public.tasks
+drop trigger if exists tasks_advance_case_progress on public.tasks;
+create trigger tasks_advance_case_progress after insert or update on public.tasks
 for each row execute function public.advance_case_when_tasks_complete();
 
 commit;
