@@ -221,18 +221,18 @@ grant execute on function public.transition_improvement_prompt(uuid,uuid,uuid,te
 
 
 create or replace function public.protect_improvement_prompt_identity()
-returns trigger language plpgsql set search_path=public,pg_temp as $
+returns trigger language plpgsql set search_path=public,pg_temp as $$
 begin
  if new.organization_id<>old.organization_id or new.industry<>old.industry or new.version<>old.version or new.created_by<>old.created_by then
   raise exception 'prompt version tenant and identity fields are immutable' using errcode='42501';
  end if;
  return new;
-end $;
+end $$;
 create trigger improvement_prompt_identity_guard before update on public.improvement_prompt_versions
 for each row execute function public.protect_improvement_prompt_identity();
 
 create or replace function public.audit_improvement_submission()
-returns trigger language plpgsql security definer set search_path=public,pg_temp as $
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
 begin
  if tg_table_name='improvement_feedback' then
   insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
@@ -248,7 +248,7 @@ begin
     jsonb_build_object('industry',new.industry,'status',new.status,'case_count',new.case_count));
  end if;
  return new;
-end $;
+end $$;
 create trigger improvement_feedback_audit after insert on public.improvement_feedback
 for each row execute function public.audit_improvement_submission();
 create trigger improvement_prompt_audit after insert on public.improvement_prompt_versions
