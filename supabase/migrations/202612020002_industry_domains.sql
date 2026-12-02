@@ -221,4 +221,208 @@ grant select,insert,update,delete on public.trade_shipments,public.insurance_cla
 grant select,insert on public.industry_ai_runs to authenticated;
 revoke update,delete on public.industry_ai_runs from authenticated;
 
+-- Health-data processing stays disabled unless a trusted database operator records verification.
+create table public.healthcare_privacy_verifications (
+  organization_id uuid primary key references public.organizations(id) on delete cascade,
+  controls_reference text not null check (char_length(trim(controls_reference)) between 8 and 500),
+  verified_by uuid not null references auth.users(id),
+  verified_at timestamptz not null default now(),
+  expires_at timestamptz
+);
+alter table public.healthcare_privacy_verifications enable row level security;
+revoke all on public.healthcare_privacy_verifications from public,anon,authenticated;
+
+create or replace function public.healthcare_privacy_is_verified(target_org_id uuid)
+returns boolean language sql stable security definer set search_path=public,pg_temp as $$
+ select exists(select 1 from public.healthcare_privacy_verifications v
+   where v.organization_id=target_org_id and (v.expires_at is null or v.expires_at>now()))
+$$;
+revoke all on function public.healthcare_privacy_is_verified(uuid) from public,anon,authenticated;
+grant execute on function public.healthcare_privacy_is_verified(uuid) to authenticated;
+
+create or replace function public.industry_case_access(target_org_id uuid,target_case_id uuid)
+returns boolean language sql stable security definer set search_path=public,pg_temp as $$
+ select exists(select 1 from public.cases c where c.organization_id=target_org_id and c.id=target_case_id
+   and (c.industry<>'medical' or public.healthcare_privacy_is_verified(target_org_id)))
+$$;
+revoke all on function public.industry_case_access(uuid,uuid) from public,anon,authenticated;
+grant execute on function public.industry_case_access(uuid,uuid) to authenticated;
+
+create or replace function public.guard_medical_document_insert()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+ if new.industry='medical' and not public.healthcare_privacy_is_verified(new.organization_id) then
+  raise exception 'healthcare privacy verification required' using errcode='42501';
+ end if;
+ return new;
+end $$;
+create trigger documents_healthcare_privacy_gate before insert or update on public.documents
+for each row execute function public.guard_medical_document_insert();
+
+create or replace function public.guard_medical_document_version()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
+declare document_industry text;
+begin
+ select industry into document_industry from public.documents
+ where organization_id=new.organization_id and id=new.document_id;
+ if document_industry='medical' and not public.healthcare_privacy_is_verified(new.organization_id) then
+  raise exception 'healthcare privacy verification required' using errcode='42501';
+ end if;
+ return new;
+end $$;
+create trigger document_versions_healthcare_privacy_gate before insert on public.document_versions
+for each row execute function public.guard_medical_document_version();
+
+create or replace function public.guard_medical_workflow()
+returns trigger language plpgsql security definer set search_path=public,pg_temp as $$
+begin
+ if not public.healthcare_privacy_is_verified(new.organization_id) then
+  raise exception 'healthcare privacy verification required' using errcode='42501';
+ end if;
+ return new;
+end $$;
+create trigger medical_workflows_healthcare_privacy_gate before insert or update on public.medical_billing_workflows
+for each row execute function public.guard_medical_workflow();
+
+create or replace function public.can_access_document_storage(target_storage_key text)
+returns boolean language sql stable security definer set search_path=public,pg_temp as $$
+ select exists(
+  select 1 from public.document_versions v
+  join public.documents d on d.organization_id=v.organization_id and d.id=v.document_id
+  where v.storage_key=target_storage_key and d.scan_status='clean'
+    and public.is_org_member(v.organization_id)
+    and (d.industry<>'medical' or public.healthcare_privacy_is_verified(v.organization_id))
+ )
+$$;
+create or replace function public.can_upload_document_storage(target_storage_key text)
+returns boolean language sql stable security definer set search_path=public,pg_temp as $$
+ select exists(
+  select 1 from public.document_versions v
+  join public.documents d on d.organization_id=v.organization_id and d.id=v.document_id
+  where v.storage_key=target_storage_key and d.scan_status='pending'
+    and public.is_org_member(v.organization_id)
+    and public.has_org_role(v.organization_id,array['admin','supervisor','specialist'])
+    and (d.industry<>'medical' or public.healthcare_privacy_is_verified(v.organization_id))
+ )
+$$;
+revoke all on function public.can_access_document_storage(text),public.can_upload_document_storage(text) from public,anon;
+grant execute on function public.can_access_document_storage(text),public.can_upload_document_storage(text) to authenticated;
+
+drop policy if exists cases_select_member on public.cases;
+create policy cases_select_member on public.cases for select to authenticated using (
+ public.is_org_member(organization_id) and public.industry_case_access(organization_id,id)
+);
+drop policy if exists cases_insert_member on public.cases;
+create policy cases_insert_member on public.cases for insert to authenticated with check (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid()
+ and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id))
+ and (industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+);
+drop policy if exists cases_update_authorized on public.cases;
+create policy cases_update_authorized on public.cases for update to authenticated using (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist']) and public.industry_case_access(organization_id,id)
+) with check (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id))
+ and (industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+);
+
+drop policy if exists tasks_select_member on public.tasks;
+create policy tasks_select_member on public.tasks for select to authenticated using (
+ public.is_org_member(organization_id) and (case_id is null or public.industry_case_access(organization_id,case_id))
+);
+drop policy if exists tasks_insert_member on public.tasks;
+create policy tasks_insert_member on public.tasks for insert to authenticated with check (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid()
+ and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id))
+ and (case_id is null or public.industry_case_access(organization_id,case_id))
+);
+drop policy if exists tasks_update_authorized on public.tasks;
+create policy tasks_update_authorized on public.tasks for update to authenticated using (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and (case_id is null or public.industry_case_access(organization_id,case_id))
+) with check (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id))
+ and (case_id is null or public.industry_case_access(organization_id,case_id))
+);
+
+drop policy if exists documents_select_member on public.documents;
+create policy documents_select_member on public.documents for select to authenticated using (
+ public.is_org_member(organization_id) and (industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+);
+drop policy if exists documents_insert_authorized on public.documents;
+create policy documents_insert_authorized on public.documents for insert to authenticated with check (
+ public.is_org_member(organization_id) and uploaded_by=auth.uid()
+ and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and (industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+);
+drop policy if exists documents_update_authorized on public.documents;
+create policy documents_update_authorized on public.documents for update to authenticated using (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and (industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+) with check (
+ public.is_org_member(organization_id) and (industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+);
+
+drop policy if exists document_versions_select_member on public.document_versions;
+create policy document_versions_select_member on public.document_versions for select to authenticated using (
+ public.is_org_member(organization_id) and exists(
+  select 1 from public.documents d where d.organization_id=document_versions.organization_id and d.id=document_versions.document_id
+   and (d.industry<>'medical' or public.healthcare_privacy_is_verified(organization_id))
+ )
+);
+drop policy if exists document_versions_insert_authorized on public.document_versions;
+create policy document_versions_insert_authorized on public.document_versions for insert to authenticated with check (
+ public.is_org_member(organization_id) and uploaded_by=auth.uid()
+ and public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and exists(select 1 from public.documents d where d.organization_id=document_versions.organization_id
+   and d.id=document_versions.document_id and (d.industry<>'medical' or public.healthcare_privacy_is_verified(organization_id)))
+);
+
+drop policy if exists medical_billing_member_read on public.medical_billing_workflows;
+create policy medical_billing_member_read on public.medical_billing_workflows for select to authenticated
+using (public.is_org_member(organization_id) and public.healthcare_privacy_is_verified(organization_id));
+drop policy if exists medical_billing_staff_write on public.medical_billing_workflows;
+create policy medical_billing_staff_write on public.medical_billing_workflows for all to authenticated
+using (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and public.healthcare_privacy_is_verified(organization_id))
+with check (public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+ and updated_by=auth.uid() and public.healthcare_privacy_is_verified(organization_id));
+
+drop policy if exists human_reviews_select_member on public.human_reviews;
+create policy human_reviews_select_member on public.human_reviews for select to authenticated using (
+ public.is_org_member(organization_id) and (case_id is null or public.industry_case_access(organization_id,case_id))
+);
+drop policy if exists human_reviews_insert_member on public.human_reviews;
+create policy human_reviews_insert_member on public.human_reviews for insert to authenticated with check (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist']) and requested_by=auth.uid()
+ and (case_id is null or public.industry_case_access(organization_id,case_id))
+ and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id))
+);
+drop policy if exists human_reviews_update_reviewer on public.human_reviews;
+create policy human_reviews_update_reviewer on public.human_reviews for update to authenticated using (
+ (public.has_org_role(organization_id,array['admin','supervisor'])
+   or (assigned_reviewer_id=auth.uid() and public.has_org_role(organization_id,array['specialist'])))
+ and (case_id is null or public.industry_case_access(organization_id,case_id))
+) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid()
+ and status<>'pending' and (case_id is null or public.industry_case_access(organization_id,case_id))
+ and (assigned_reviewer_id is null or public.user_is_org_member(organization_id,assigned_reviewer_id)));
+
+drop policy if exists industry_ai_runs_member_read on public.industry_ai_runs;
+create policy industry_ai_runs_member_read on public.industry_ai_runs for select to authenticated using (
+ public.is_org_member(organization_id) and public.industry_case_access(organization_id,case_id)
+);
+drop policy if exists industry_ai_runs_staff_insert on public.industry_ai_runs;
+create policy industry_ai_runs_staff_insert on public.industry_ai_runs for insert to authenticated with check (
+ public.has_org_role(organization_id,array['admin','supervisor','specialist']) and actor_user_id=auth.uid()
+ and public.industry_case_access(organization_id,case_id)
+);
+
+drop policy if exists expertos_storage_insert on storage.objects;
+create policy expertos_storage_insert on storage.objects for insert to authenticated with check (
+ bucket_id='expertos-documents' and public.can_upload_document_storage(name)
+);
+drop policy if exists expertos_storage_update on storage.objects;
+drop policy if exists expertos_storage_delete on storage.objects;
+
 commit;
