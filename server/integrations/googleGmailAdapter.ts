@@ -10,7 +10,9 @@ const GMAIL_METADATA='https://www.googleapis.com/auth/gmail.metadata';
 const GOOGLE_SCOPES=[GOOGLE_OPENID,GOOGLE_EMAIL,GMAIL_METADATA] as const;
 const GoogleTokenResponseSchema=z.object({access_token:z.string().min(1),expires_in:z.number().int().positive(),refresh_token:z.string().min(1).optional(),scope:z.string().optional(),token_type:z.string().optional()}).passthrough();
 const GoogleAccountSchema=z.object({sub:z.string().min(1),email:z.string().email(),email_verified:z.boolean()}).passthrough();
-const GmailProfileSchema=z.object({emailAddress:z.string().email(),messagesTotal:z.number().int().nonnegative(),threadsTotal:z.number().int().nonnegative(),historyId:z.string().min(1)}).passthrough();\nconst GmailListSchema=z.object({messages:z.array(z.object({id:z.string().min(1),threadId:z.string().optional()}).passthrough()).default([])}).passthrough();\nconst GmailMessageSchema=z.object({id:z.string().min(1),threadId:z.string().optional(),internalDate:z.string().optional(),payload:z.object({headers:z.array(z.object({name:z.string(),value:z.string()}).passthrough()).default([])}).passthrough().optional()}).passthrough();
+const GmailProfileSchema=z.object({emailAddress:z.string().email(),messagesTotal:z.number().int().nonnegative(),threadsTotal:z.number().int().nonnegative(),historyId:z.string().min(1)}).passthrough();
+const GmailListSchema=z.object({messages:z.array(z.object({id:z.string().min(1),threadId:z.string().optional()}).passthrough()).default([])}).passthrough();
+const GmailMessageSchema=z.object({id:z.string().min(1),threadId:z.string().optional(),internalDate:z.string().optional(),payload:z.object({headers:z.array(z.object({name:z.string(),value:z.string()}).passthrough()).default([])}).passthrough().optional()}).passthrough();
 export class GoogleGmailAdapter implements ConnectorAdapter{
  readonly provider=integrationProvider('gmail')!;
  readonly allowedScopes=GOOGLE_SCOPES;
