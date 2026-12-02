@@ -15,6 +15,14 @@ values('25000000-0000-4000-8000-000000000001',current_setting('test.integration_
  ('25000000-0000-4000-8000-000000000002',current_setting('test.integration_org_b')::uuid,'xero','connected'),
  ('25000000-0000-4000-8000-000000000003',current_setting('test.integration_org_a')::uuid,'shopify','connected');
 update public.integration_connections set external_account_ref='store-a.myshopify.com' where id='25000000-0000-4000-8000-000000000003';
+do $ begin
+ begin
+  insert into public.integration_connections(id,organization_id,provider_id,status,external_account_ref)
+  values('25000000-0000-4000-8000-000000000004',current_setting('test.integration_org_b')::uuid,'shopify','connected','store-a.myshopify.com');
+  raise exception 'same Shopify store was connected to multiple organizations';
+ exception when unique_violation then null;
+ end;
+end $;
 insert into public.integration_credentials(organization_id,connection_id,provider_id,envelope_version,key_id,encrypted_access_token)
 values(current_setting('test.integration_org_a')::uuid,'25000000-0000-4000-8000-000000000001','google-drive',1,'test','synthetic-ciphertext'),
  (current_setting('test.integration_org_a')::uuid,'25000000-0000-4000-8000-000000000003','shopify',1,'test','synthetic-shopify-ciphertext');
