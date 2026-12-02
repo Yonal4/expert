@@ -3,6 +3,7 @@ import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyO
 import {assertNoConsequentialAction,boundedRetryDelay,ConnectorRegistry,recordIdempotencyKey,retryTransient,OAuthTokensSchema,NormalizedExternalRecordSchema,freshOAuthTokens,type ConnectorAdapter} from '../server/integrations/connectorFramework';
 import {INTEGRATION_CATALOG,integrationProvider,IntegrationConnectRequestSchema} from '../shared/integrations';
 import {GoogleGmailAdapter} from '../server/integrations/googleGmailAdapter';
+import {GoogleWorkspaceAdapter} from '../server/integrations/googleWorkspaceAdapter';
 const key=Buffer.alloc(32,7).toString('base64'),encrypted=encryptIntegrationSecret('synthetic-token',key);
 assert.equal(decryptIntegrationSecret(encrypted,key),'synthetic-token');assert.throws(()=>decryptIntegrationSecret(encrypted,Buffer.alloc(32,8).toString('base64')));
 const now=1_800_000_000,secret='test-only-oauth-secret-that-is-long-enough',state=signOAuthState(JSON.stringify({orgId:'synthetic-org',exp:now+300}),secret);
@@ -59,4 +60,28 @@ assert.equal(gmailCalls.some(call=>call.includes('format=metadata')),true);asser
 await gmail.revoke(refreshedGmail);
 assert.equal(OAuthTokensSchema.safeParse({accessToken:'token',scopes:[],expiresAt:'2026-12-01T10:00:00+05:30'}).success,true);
 
-console.log('Integration framework and Gmail adapter synthetic tests passed.');
+
+function googleWorkspaceFetcher(scopes:string[]):typeof fetch{
+ return async(input,init={})=>{
+  const url=String(input);
+  if(url==='https://oauth2.googleapis.com/token')return new Response(JSON.stringify({access_token:'workspace-access',refresh_token:'workspace-refresh',expires_in:3600,scope:scopes.join(' ')}),{status:200});
+  if(url.startsWith('https://www.googleapis.com/drive/v3/files?'))return new Response(JSON.stringify({files:[{id:'synthetic-drive-file',name:'Synthetic invoice.pdf',mimeType:'application/pdf',modifiedTime:'2026-12-01T10:00:00Z',webViewLink:'https://drive.google.test/file'}]}),{status:200});
+  if(url.startsWith('https://www.googleapis.com/calendar/v3/calendars/primary/events?'))return new Response(JSON.stringify({items:[{id:'synthetic-calendar-event',summary:'Synthetic review',start:{dateTime:'2026-12-03T10:00:00Z'},end:{dateTime:'2026-12-03T10:30:00Z'},status:'confirmed'}]}),{status:200});
+  return gmailFetcher(input,init);
+ };
+}
+const workspaceEnv={GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret'};
+const driveAdapter=new GoogleWorkspaceAdapter('google-drive',googleWorkspaceFetcher(['openid','email','https://www.googleapis.com/auth/drive.metadata.readonly']),workspaceEnv);
+assert.equal(driveAdapter.isConfigured(),true);
+const driveTokens=await driveAdapter.exchangeCode({code:'synthetic-drive-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/google-drive',requestedScopes:[...driveAdapter.requiredScopes]});
+assert.equal((await driveAdapter.getAccount(driveTokens)).email,'synthetic@example.test');
+const driveResources=await driveAdapter.listResources(driveTokens);assert.equal(driveResources.length,1);assert.equal(driveResources[0].name,'Synthetic invoice.pdf');assert.equal('content' in driveResources[0],false);
+const driveSync=await driveAdapter.sync({organizationId:'00000000-0000-4000-8000-000000000001',connectionId:'00000000-0000-4000-8000-000000000002',tokens:driveTokens});
+assert.equal(driveSync.records[0].recordType,'drive_file_metadata');
+const calendarAdapter=new GoogleWorkspaceAdapter('google-calendar',googleWorkspaceFetcher(['openid','email','https://www.googleapis.com/auth/calendar.events.readonly']),workspaceEnv);
+const calendarTokens=await calendarAdapter.exchangeCode({code:'synthetic-calendar-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/google-calendar',requestedScopes:[...calendarAdapter.requiredScopes]});
+const events=await calendarAdapter.listResources(calendarTokens);assert.equal(events.length,1);assert.equal(events[0].summary,'Synthetic review');assert.equal('attendees' in events[0],false);
+const calendarSync=await calendarAdapter.sync({organizationId:'00000000-0000-4000-8000-000000000001',connectionId:'00000000-0000-4000-8000-000000000003',tokens:calendarTokens});
+assert.equal(calendarSync.records[0].recordType,'calendar_event');
+
+console.log('Integration framework and Google Workspace synthetic tests passed.');
