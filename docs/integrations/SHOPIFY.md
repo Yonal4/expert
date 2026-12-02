@@ -27,8 +27,14 @@ Shopify app uninstall is the provider-side action that revokes the offline token
 
    `https://<EXPERTOS_API_HOST>/api/v1/integrations/shopify/webhooks/app-uninstalled`
 
+7. For public/App Store distribution, register the mandatory privacy topics `customers/data_request`, `customers/redact`, and `shop/redact` at this URL:
+
+   `https://<EXPERTOS_API_HOST>/api/v1/integrations/shopify/webhooks/privacy`
+
+   These handlers verify Shopify HMAC and delivery IDs. Customer previews are not persisted; `customers/redact` removes matching normalized customer records if any exist, and `shop/redact` erases organization-scoped Shopify records and credentials.
+
    Use the app's webhook signing secret (the client secret). The endpoint verifies `X-Shopify-Hmac-Sha256`, delivery ID, and shop domain, then removes credentials for matching organization connections. Preserve the raw request body in the server's JSON middleware for HMAC verification.
-7. For App Store/public distribution, configure and implement Shopify's required privacy/compliance webhook topics as applicable (`customers/data_request`, `customers/redact`, and `shop/redact`). EXPERTOS does not persist Shopify customer previews or normalized Shopify records in this implementation; review Shopify's current requirements before public distribution.
+8. Confirm all four webhook subscriptions are active and test signed delivery with a development store before public rollout.
 
 ## EXPERTOS server secrets
 
@@ -58,3 +64,13 @@ An API `401` or scope denial is surfaced as an authorization/permission error; a
 - Background synchronization, Shopify data webhooks, and retry queues are not enabled.
 - Disconnect removes EXPERTOS's local encrypted credentials; store-side revocation requires merchant uninstall and webhook confirmation.
 - This repository change does not create the Shopify app, complete Shopify review, configure live secrets, deploy the webhook URL, or prove a live merchant authorization. Those require operator/provider access.
+
+## Official Shopify references
+
+- [Standalone app authorization-code flow](https://shopify.dev/docs/apps/build/authentication-authorization/authenticate-standalone-app)
+- [Shopify access tokens and expiring offline token refresh](https://shopify.dev/docs/apps/build/authentication-authorization/access-tokens)
+- [Admin API access scopes and protected data](https://shopify.dev/docs/api/usage/access-scopes)
+- [GraphQL Admin API reference](https://shopify.dev/docs/api/admin-graphql/latest)
+- [Shopify API versioning](https://shopify.dev/docs/api/usage/versioning)
+- [Webhook HMAC verification and delivery IDs](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries)
+- [Shopify webhook topics](https://shopify.dev/docs/api/webhooks/latest)
