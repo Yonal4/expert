@@ -7,7 +7,7 @@ import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, Evaluati
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 import {industryIntegrationRegistry} from '../integrations/industryIntegrationRegistry';
 import {INTEGRATION_CATALOG,IntegrationConnectRequestSchema,integrationProvider} from '../../shared/integrations';
-import {connectorRegistry} from '../integrations/connectorFramework';
+import {connectorRegistry,OAuthTokensSchema} from '../integrations/connectorFramework';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState} from '../integrations/credentialVault';
 import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
@@ -316,7 +316,7 @@ router.get('/integrations/oauth/callback/:providerId',asyncHandler(async(req,res
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Provider adapter is not enabled; no external connection was saved.');
  const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
  if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'The authorizing user no longer has access to this organization.');
- const tokens=await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri)}),requested=payload.scopes as string[];
+ const tokens=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri)})),requested=payload.scopes as string[];
  if(requested.some(scope=>!tokens.scopes.includes(scope)))throw new HttpError(403,'The provider did not grant every requested permission.');
  const key=env('INTEGRATION_CREDENTIALS_KEY'),connectionRows=await serviceRest('/rest/v1/integration_connections?on_conflict=organization_id,provider_id',{organization_id:org,provider_id:providerId,status:'connected',granted_scopes:tokens.scopes,connected_by:userId,connected_at:new Date().toISOString(),last_error_code:null},'POST','resolution=merge-duplicates,return=representation');
  if(!Array.isArray(connectionRows)||!connectionRows.length)throw new HttpError(503,'The integration connection could not be saved.');
