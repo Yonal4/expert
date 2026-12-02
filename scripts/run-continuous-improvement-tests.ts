@@ -6,6 +6,7 @@ const baseFeedback={caseId:'00000000-0000-4000-8000-000000000001',taskId:null,ai
  rationale:'Checked against the source invoice total on page 2.'};
 assert.equal(FeedbackCreateSchema.safeParse(baseFeedback).success,true,'Valid correction feedback must pass schema validation.');
 assert.equal(FeedbackCreateSchema.safeParse({...baseFeedback,correctedValue:undefined}).success,false,'A correction must include a corrected value.');
+assert.equal(FeedbackCreateSchema.safeParse({...baseFeedback,correctedValue:{amount:125}}).success,false,'Correction values must match the string extraction contract.');
 assert.equal(FeedbackCreateSchema.safeParse({...baseFeedback,tenantId:'another-tenant'}).success,false,'Strict feedback schema must reject tenant scope supplied by a client.');
 assert.equal(FeedbackReviewSchema.safeParse({status:'approved',reviewNotes:'Verified by supervisor.'}).success,true,'Authorized review decisions need a rationale.');
 assert.equal(FeedbackReviewSchema.safeParse({status:'approved'}).success,false,'Review rationale is required.');
