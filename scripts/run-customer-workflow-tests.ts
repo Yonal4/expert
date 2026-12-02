@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import {buildIndustryReportHtml} from '../src/services/industryReport';
+
+const report=buildIndustryReportHtml({
+ organizationName:'ACME <Operations>',
+ industry:'Global Trade Operations',
+ caseRecord:{referenceCode:'EXP-001',title:'Shipment <review>',status:'in_review',priority:'high',jurisdiction:'LK',summary:'Checked & pending.'},
+ workflow:{workflowStage:'comparison',invoiceNumber:'INV-22'},
+ documents:[{fileName:'invoice.pdf',mediaType:'application/pdf',scanStatus:'clean',extractionStatus:'complete',currentVersion:1}],
+ runs:[{output:{status:'ready_for_review',humanReviewRequired:true,summary:'Invoice total verified.',extractedFields:[{fieldName:'invoice_total',extractedValue:'125.00',sourceDocument:'invoice.pdf',pageOrSection:'Page 1',evidenceText:'Total 125.00'}],findings:[],missingInformation:['Packing list'],recommendedActions:['Request packing list']}}],
+ reviews:[{status:'approved',summary:'Supervisor review',decisionRationale:'Matches invoice evidence.'}],
+ tasks:[{title:'Verify shipment',status:'completed',priority:'high',assignedUserId:'Analyst A'}]
+});
+assert(report.includes('ACME &lt;Operations&gt;'),'Report must escape organization names.');
+assert(report.includes('Shipment &lt;review&gt;'),'Report must escape case content.');
+assert(report.includes('invoice.pdf')&&report.includes('Total 125.00'),'Report must include source-linked facts.');
+assert(report.includes('Packing list')&&report.includes('Request packing list'),'Report must include missing data and next actions.');
+assert(report.includes('Matches invoice evidence.')&&report.includes('Analyst A'),'Report must include decisions and task ownership.');
+assert(!report.includes('Shipment <review>'),'Untrusted values must not be inserted as HTML.');
+console.log('Customer workflow report checks: ALL PASSED');
