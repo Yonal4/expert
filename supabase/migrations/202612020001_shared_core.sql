@@ -462,7 +462,7 @@ create policy memberships_select_org on public.organization_memberships for sele
 create policy memberships_update_admin on public.organization_memberships for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
 create policy invitations_select_admin on public.organization_invitations for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
 create policy invitations_insert_admin on public.organization_invitations for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor']) and invited_by=auth.uid());
-create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
+create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin','supervisor'])) with check (public.has_org_role(organization_id,array['admin','supervisor']));
 
 create policy cases_select_member on public.cases for select to authenticated using (public.is_org_member(organization_id));
 create policy cases_insert_member on public.cases for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
