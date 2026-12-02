@@ -349,7 +349,7 @@ router.get('/organizations/:orgId/integrations/:providerId/account',authRequired
   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
  }});
  try{const account=await adapter.getAccount(fresh,providerData);res.json({status:'connected',account:{email:account.email??connection.external_account_ref??null}});}
- catch(error){if(typeof error==='object'&&error!==null&&'status'in error&&Number((error as {status:unknown}).status)===401){await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connection.id,{status:'reauthorization_required',last_error_code:'provider_unauthorized',last_error_at:new Date().toISOString()},'PATCH','return=minimal');throw new HttpError(409,'Google authorization has expired or was revoked. Reconnect this account.');}throw error;}
+ catch(error){if(typeof error==='object'&&error!==null&&'status'in error&&Number((error as {status:unknown}).status)===401){await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connection.id,{status:'reauthorization_required',last_error_code:'provider_unauthorized',last_error_at:new Date().toISOString()},'PATCH','return=minimal');throw new HttpError(409,(providerId==='shopify'?'Shopify authorization has expired or was revoked. Reconnect this store.':'Google authorization has expired or was revoked. Reconnect this account.'));}throw error;}
 }));
 router.get('/organizations/:orgId/integrations/gmail/messages',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req);await loadMembership(ctx,org);
@@ -369,7 +369,7 @@ router.get('/organizations/:orgId/integrations/gmail/messages',authRequired,hand
 router.get('/organizations/:orgId/integrations/:providerId/resources',authRequired,handle(async(req,res,ctx)=>{
  const org=orgId(req);await loadMembership(ctx,org);const providerId=text(req.params.providerId,'Provider ID',2,80),adapter=connectorRegistry.get(providerId);
  if(!adapter?.listResources)throw new HttpError(501,'Read-only resource preview is not enabled for this provider.');
- const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
+ const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes,external_account_ref&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
  if(!Array.isArray(rows)||!rows.length||(rows[0] as JsonObject).status!=='connected')throw new HttpError(404,'This provider is not connected to the organization.');
  const connection=rows[0] as JsonObject;if(connection.connected_by!==ctx.user.id)throw new HttpError(403,'Only the user who authorized this provider may preview its resources.');
  const credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token,token_expires_at&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
