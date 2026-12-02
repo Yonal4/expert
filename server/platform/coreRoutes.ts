@@ -5,6 +5,7 @@ import type { IndustryId } from '../../shared/types';
 import { toContractIndustry } from '../../shared/intelligenceContract';
 import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
+import {industryIntegrationRegistry} from '../integrations/industryIntegrationRegistry';
 
 type JsonObject = Record<string, unknown>;
 type PlatformUser = { id: string; email: string; fullName: string; title: string; createdAt: string };
@@ -264,6 +265,11 @@ router.get('/organizations/:orgId/workspaces', authRequired, handle(async (req, 
   const o = await organization(ctx, id);
   const enabled = Array.isArray(o.enabled_industries) ? o.enabled_industries : [];
   res.json({ workspaces: enabled.map(industry => ({ industry, enabled: true, href: `/workspace/${industry}` })) });
+}));
+router.get('/organizations/:orgId/integrations',authRequired,handle(async(req,res,ctx)=>{
+ const org=orgId(req);await loadMembership(ctx,org);
+ const industry=typeof req.query.industry==='string'?oneOf(req.query.industry,'Industry',['trade','claims','medical','finance'] as const):undefined;
+ res.json({integrations:await industryIntegrationRegistry.list(industry)});
 }));
 router.patch('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
   const id = orgId(req); await requireRole(ctx, id, ['admin']);
