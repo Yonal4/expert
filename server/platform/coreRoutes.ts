@@ -596,7 +596,7 @@ async function industryCase(ctx:PlatformContext,org:string,caseId:string,industr
 }
 router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
-  const caseId=uuid(req.params.caseId,'Case ID');await loadMembership(ctx,org);await industryCase(ctx,org,caseId,industry);
+  const caseId=uuid(req.params.caseId,'Case ID');await loadMembership(ctx,org);const caseRecord=await industryCase(ctx,org,caseId,industry);
   const table=industryTables[industry];
   const [workflow,runs,documents,sharedTasks,reviews]=await Promise.all([
     rest(table+'?select=*&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&limit=1',ctx),
