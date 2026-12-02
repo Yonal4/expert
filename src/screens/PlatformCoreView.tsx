@@ -1,4 +1,5 @@
 import React,{useCallback,useEffect,useState} from 'react';
+import {Activity,Bell,Building2,CheckCircle2,ChevronRight,FileText,FolderKanban,Globe2,HeartPulse,LayoutDashboard,ListTodo,LogOut,Menu,PanelLeftClose,PanelLeftOpen,Search,ShieldCheck,Users,WalletCards,CircleHelp,Sparkles,Settings} from 'lucide-react';
 import {platformApi,type Industry,type Role,type Row} from '../services/platformApi';
 import {IndustryWorkspace} from './IndustryWorkspace';
 import {ImprovementWorkspace} from './ImprovementWorkspace';
@@ -15,6 +16,9 @@ export function PlatformCoreView(){
  const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[fullName,setFullName]=useState('');
  const [profile,setProfile]=useState<Row|null>(null),[profileName,setProfileName]=useState(''),[profileTitle,setProfileTitle]=useState(''),[memberships,setMemberships]=useState<Array<{organization:Row;role:Role}>>([]),[orgId,setOrgId]=useState('');
  const [tab,setTab]=useState<Tab>('overview'),[records,setRecords]=useState<Record<string,Row[]>>({});
+ const [sidebarCollapsed,setSidebarCollapsed]=useState(false),[mobileNavOpen,setMobileNavOpen]=useState(false);
+ const [searchValue,setSearchValue]=useState(''),[helpOpen,setHelpOpen]=useState(false);
+ const [improvement,setImprovement]=useState<Row|null>(null);
  const [name,setName]=useState(''),[country,setCountry]=useState(''),[primary,setPrimary]=useState<Industry>('trade'),[enabled,setEnabled]=useState<Industry[]>(['trade']);
  const [caseTitle,setCaseTitle]=useState(''),[caseIndustry,setCaseIndustry]=useState<Industry>('trade'),[taskTitle,setTaskTitle]=useState('');
  const [uploadIndustry,setUploadIndustry]=useState<Industry>('trade'),[inviteEmail,setInviteEmail]=useState(''),[inviteRole,setInviteRole]=useState<Role>('operator');
@@ -38,10 +42,13 @@ export function PlatformCoreView(){
        ['reviews',platformApi.reviews(id)],['notifications',platformApi.notifications(id)]
      ];
      if(canManage){jobs.push(['members',platformApi.members(id)],['invitations',platformApi.invitations(id)]);}
-     const values=await Promise.all(jobs.map(async([key,promise])=>[key,await promise] as const));
+     const [values,improvementValue]=await Promise.all([
+       Promise.all(jobs.map(async([key,promise])=>[key,await promise] as const)),
+       platformApi.improvement(id).catch(()=>null)
+     ]);
      const next:Record<string,Row[]>={};for(const [key,value] of values)next[key]=(value as any)[key]??[];
      if(canManage){try{next.audit=(await platformApi.audit(id)).events;}catch{next.audit=[];}}
-     setRecords(next);
+     setRecords(next);setImprovement(improvementValue as Row|null);
    }catch(e){setError(e instanceof Error?e.message:'Unable to load this workspace.');}
    finally{setBusy(false);}
  },[canManage]);
@@ -92,6 +99,20 @@ export function PlatformCoreView(){
    ...(canManage?[{id:'audit' as Tab,label:'Audit trail'}]:[])
  ];
  const orgPicker=<select aria-label="Organization" value={orgId} onChange={e=>setOrgId(e.target.value)}>{memberships.map(m=><option key={m.organization.id} value={m.organization.id}>{m.organization.name}</option>)}</select>;
+ const navIcons:Record<string,React.ComponentType<any>>={overview:LayoutDashboard,trade:Globe2,claims:ShieldCheck,medical:HeartPulse,finance:WalletCards,cases:FolderKanban,tasks:ListTodo,documents:FileText,reviews:CheckCircle2,team:Users,notifications:Bell,settings:Settings,improve:Sparkles,audit:Activity};
+ const tabTitle=nav.find(i=>i.id===tab)?.label??'Workspace';
+ const metricsByIndustry=(improvement?.metricsByIndustry??{}) as Record<string,Row>;
+ const industryMetrics=Object.values(metricsByIndustry);
+ const runSampleCount=industryMetrics.reduce((sum,m)=>sum+Number(m.sampleSizes?.runs??0),0);
+ const validationPassRate=runSampleCount?Math.round((1-industryMetrics.reduce((sum,m)=>sum+(Number(m.validationErrorRate??0)*Number(m.sampleSizes?.runs??0)),0)/runSampleCount)*100):null;
+ const searchTerm=searchValue.trim().toLowerCase();
+ const searchResults=searchTerm?[
+   ...nav.filter(item=>item.label.toLowerCase().includes(searchTerm)).map(item=>({id:String(item.id),label:item.label,detail:'Workspace',tab:item.id})),
+   ...(records.cases??[]).filter(item=>[item.title,item.referenceCode,item.industry].some(v=>String(v??'').toLowerCase().includes(searchTerm))).slice(0,4).map(item=>({id:String(item.id),label:String(item.title??'Case'),detail:String(item.referenceCode??'Case'),tab:'cases' as Tab})),
+   ...(records.tasks??[]).filter(item=>String(item.title??'').toLowerCase().includes(searchTerm)).slice(0,4).map(item=>({id:String(item.id),label:String(item.title??'Task'),detail:'Task',tab:'tasks' as Tab})),
+   ...(records.documents??[]).filter(item=>String(item.fileName??'').toLowerCase().includes(searchTerm)).slice(0,4).map(item=>({id:String(item.id),label:String(item.fileName??'Document'),detail:'Private document',tab:'documents' as Tab}))
+ ].slice(0,8):[];
+ const goTo=(nextTab:Tab)=>{setTab(nextTab);setMobileNavOpen(false);};
 
  if(!org)return <main className="pc-auth"><section className="pc-card pc-auth-card"><p className="pc-kicker">ORGANIZATION SETUP</p><h1>Create a workspace</h1>
   <form onSubmit={createOrg}><label>Name<input required minLength={2} maxLength={160} value={name} onChange={e=>setName(e.target.value)}/></label><label>Legal country<input required value={country} onChange={e=>setCountry(e.target.value)}/></label>
