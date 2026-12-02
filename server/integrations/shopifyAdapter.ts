@@ -107,7 +107,8 @@ export class ShopifyAdapter implements ConnectorAdapter {
  }
  async refreshTokens(input:{refreshToken:string;scopes?:string[];providerData?:ProviderData}):Promise<OAuthTokens>{
   const shop=normalizeShopifyDomain(input.providerData?.shop??'');
-  return this.tokenRequest(shop,{client_id:this.clientId,client_secret:this.clientSecret,grant_type:'refresh_token',refresh_token:input.refreshToken},input.scopes??[]);
+  try{return await this.tokenRequest(shop,{client_id:this.clientId,client_secret:this.clientSecret,grant_type:'refresh_token',refresh_token:input.refreshToken},input.scopes??[]);}
+  catch(error){if(typeof error==='object'&&error!==null&&'status'in error&&[400,401].includes(Number((error as {status:number}).status)))throw shopifyError('Shopify refresh token expired or was revoked. Reauthorize the store.',401);throw error;}
  }
  async getAccount(tokens:OAuthTokens,providerData?:ProviderData):Promise<{accountId:string}>{
   const shop=normalizeShopifyDomain(providerData?.shop??'');
