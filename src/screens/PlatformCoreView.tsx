@@ -19,6 +19,7 @@ export function PlatformCoreView(){
  const [sidebarCollapsed,setSidebarCollapsed]=useState(false),[mobileNavOpen,setMobileNavOpen]=useState(false);
  const [searchValue,setSearchValue]=useState(''),[helpOpen,setHelpOpen]=useState(false);
  const [improvement,setImprovement]=useState<Row|null>(null);
+ const searchInputRef=React.useRef<HTMLInputElement>(null);
  const [name,setName]=useState(''),[country,setCountry]=useState(''),[primary,setPrimary]=useState<Industry>('trade'),[enabled,setEnabled]=useState<Industry[]>(['trade']);
  const [caseTitle,setCaseTitle]=useState(''),[caseIndustry,setCaseIndustry]=useState<Industry>('trade'),[taskTitle,setTaskTitle]=useState('');
  const [uploadIndustry,setUploadIndustry]=useState<Industry>('trade'),[inviteEmail,setInviteEmail]=useState(''),[inviteRole,setInviteRole]=useState<Role>('operator');
@@ -54,6 +55,10 @@ export function PlatformCoreView(){
  },[canManage]);
  useEffect(()=>{if(signedIn&&orgId)void refresh(orgId);},[signedIn,orgId,refresh]);
  useEffect(()=>{setName(org?.name??'');setCountry(org?.legalCountry??'');},[org?.id]);
+ useEffect(()=>{
+   const shortcut=(event:KeyboardEvent)=>{if((event.metaKey||event.ctrlKey)&&event.key.toLowerCase()==='k'){event.preventDefault();searchInputRef.current?.focus();}};
+   window.addEventListener('keydown',shortcut);return()=>window.removeEventListener('keydown',shortcut);
+ },[]);
 
  async function submitAuth(e:React.FormEvent){
    e.preventDefault();setBusy(true);setError('');setNotice('');
@@ -129,7 +134,7 @@ export function PlatformCoreView(){
    <div className="pc-brand"><b>E</b><div><strong>EXPERTOS</strong><small>Intelligence platform</small></div></div>
    <div className="pc-side-workspace"><span className="pc-side-label">WORKSPACE</span><div className="pc-side-org">{org.name}</div></div>
    <p className="pc-kicker pc-nav-label">PLATFORM</p>
-   <nav aria-label="Main navigation">{nav.map(item=>{const Icon=navIcons[item.id]??LayoutDashboard;return <button key={item.id} title={item.label} aria-current={tab===item.id?'page':undefined} className={tab===item.id?'active':''} onClick={()=>goTo(item.id)}><Icon size={18} strokeWidth={1.8}/><span>{item.label}</span></button>})}</nav>
+   <nav aria-label="Main navigation">{nav.map(item=>{const Icon=navIcons[item.id]??LayoutDashboard;return <button key={item.id} title={item.label} aria-label={item.label} aria-current={tab===item.id?'page':undefined} className={tab===item.id?'active':''} onClick={()=>goTo(item.id)}><Icon size={18} strokeWidth={1.8}/><span>{item.label}</span></button>})}</nav>
    <div className="pc-sidebar-bottom"><div className="pc-security-note"><ShieldCheck size={16}/><span>Private by design</span></div><div className="pc-user"><span className="pc-avatar">{String(profile?.fullName||profile?.email||'U').slice(0,1).toUpperCase()}</span><div className="pc-user-copy"><strong>{profile?.fullName||profile?.email}</strong><small>{role}</small></div><button className="pc-icon-button" aria-label="Sign out" title="Sign out" onClick={leave}><LogOut size={17}/></button></div></div>
   </aside>
   <div className="pc-content">
@@ -137,7 +142,7 @@ export function PlatformCoreView(){
     <div className="pc-topbar-left"><button className="pc-icon-button pc-collapse-toggle" aria-label={sidebarCollapsed?'Expand sidebar':'Collapse sidebar'} onClick={()=>setSidebarCollapsed(v=>!v)}>{sidebarCollapsed?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button><button className="pc-icon-button pc-mobile-toggle" aria-label="Open navigation" onClick={()=>setMobileNavOpen(true)}><Menu size={19}/></button><div className="pc-breadcrumb"><span>{org.name}</span><ChevronRight size={15}/><strong>{tabTitle}</strong></div></div>
     <div className="pc-topbar-actions">
      <label className="pc-workspace-switcher"><Building2 size={16}/><span className="sr-only">Workspace</span>{orgPicker}</label>
-     <div className="pc-search-wrap"><div className="pc-search"><Search size={17}/><input type="search" aria-label="Search cases, tasks, documents and workspaces" placeholder="Search anything…" value={searchValue} onChange={e=>setSearchValue(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setSearchValue('')}}/><kbd>⌘ K</kbd></div>
+     <div className="pc-search-wrap"><div className="pc-search"><Search size={17}/><input ref={searchInputRef} type="search" aria-label="Search cases, tasks, documents and workspaces" placeholder="Search anything…" value={searchValue} onChange={e=>setSearchValue(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setSearchValue('')}}/><kbd>⌘ K</kbd></div>
       {searchTerm&&<div className="pc-search-results" role="listbox" aria-label="Search results">{searchResults.length?searchResults.map(item=><button role="option" aria-selected="false" key={item.tab+item.id} onClick={()=>{goTo(item.tab);setSearchValue('')}}><span><strong>{item.label}</strong><small>{item.detail}</small></span><ChevronRight size={15}/></button>):<p>No matching workspaces or records.</p>}</div>}
      </div>
      <button className={"pc-icon-button"+((records.notifications??[]).some(n=>!n.readAt)?" has-unread":"")} aria-label="Notifications" title="Notifications" onClick={()=>goTo('notifications')}><Bell size={18}/>{(records.notifications??[]).some(n=>!n.readAt)&&<i/>}</button>
