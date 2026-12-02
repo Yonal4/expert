@@ -402,6 +402,22 @@ revoke all on function public.register_document_upload(uuid,uuid,uuid,text,text,
 revoke all on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) from public,anon,authenticated;
 grant execute on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) to authenticated;
 grant execute on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) to authenticated;
+create or replace function public.update_assigned_task_status(target_org_id uuid,target_task_id uuid,target_status text)
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $
+declare changed integer;
+begin
+  if target_status not in ('todo','in_progress','blocked','completed') then raise exception 'invalid status' using errcode='22023'; end if;
+  update public.tasks set status=target_status
+  where id=target_task_id and organization_id=target_org_id
+    and public.is_org_member(target_org_id)
+    and (assigned_user_id=auth.uid() or public.has_org_role(target_org_id,array['admin','supervisor','specialist']));
+  get diagnostics changed = row_count;
+  if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
+  return true;
+end $;
+revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
+grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
+
 
 alter table public.profiles enable row level security;
 alter table public.organizations enable row level security;
@@ -432,15 +448,15 @@ create policy invitations_insert_admin on public.organization_invitations for in
 create policy invitations_update_admin on public.organization_invitations for update to authenticated using (public.has_org_role(organization_id,array['admin'])) with check (public.has_org_role(organization_id,array['admin']));
 
 create policy cases_select_member on public.cases for select to authenticated using (public.is_org_member(organization_id));
-create policy cases_insert_member on public.cases for insert to authenticated with check (public.is_org_member(organization_id) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy cases_insert_member on public.cases for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 create policy cases_update_authorized on public.cases for update to authenticated using (
-  public.has_org_role(organization_id,array['admin','supervisor','specialist']) or assigned_user_id=auth.uid()
-) with check (public.is_org_member(organization_id) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 create policy tasks_select_member on public.tasks for select to authenticated using (public.is_org_member(organization_id));
-create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.is_org_member(organization_id) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+create policy tasks_insert_member on public.tasks for insert to authenticated with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and created_by=auth.uid() and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 create policy tasks_update_authorized on public.tasks for update to authenticated using (
-  public.has_org_role(organization_id,array['admin','supervisor','specialist']) or assigned_user_id=auth.uid()
-) with check (public.is_org_member(organization_id) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
+  public.has_org_role(organization_id,array['admin','supervisor','specialist'])
+) with check (public.has_org_role(organization_id,array['admin','supervisor','specialist']) and (assigned_user_id is null or public.user_is_org_member(organization_id,assigned_user_id)));
 
 create policy documents_select_member on public.documents for select to authenticated using (public.is_org_member(organization_id));
 create policy documents_insert_authorized on public.documents for insert to authenticated with check (
@@ -458,12 +474,12 @@ create policy document_versions_insert_authorized on public.document_versions fo
 
 create policy human_reviews_select_member on public.human_reviews for select to authenticated using (public.is_org_member(organization_id));
 create policy human_reviews_insert_member on public.human_reviews for insert to authenticated with check (
-  public.is_org_member(organization_id) and requested_by=auth.uid()
+  public.has_org_role(organization_id,array['admin','supervisor','specialist']) and requested_by=auth.uid()
 );
 create policy human_reviews_update_reviewer on public.human_reviews for update to authenticated using (
   public.has_org_role(organization_id,array['admin','supervisor'])
-  or assigned_reviewer_id=auth.uid()
-) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid());
+  or (assigned_reviewer_id=auth.uid() and public.has_org_role(organization_id,array['specialist']))
+) with check (public.is_org_member(organization_id) and reviewed_by=auth.uid() and status <> 'pending');
 
 create policy audit_select_leads on public.audit_events for select to authenticated using (public.has_org_role(organization_id,array['admin','supervisor']));
 create policy notifications_select_self on public.notifications for select to authenticated using (user_id=auth.uid() and public.is_org_member(organization_id));
@@ -471,14 +487,20 @@ create policy notifications_update_self on public.notifications for update to au
 
 grant usage on schema public to authenticated;
 grant select,insert,update on public.profiles to authenticated;
-grant select,update on public.organizations to authenticated;
-grant select,update on public.organization_memberships to authenticated;
-grant select,insert,update on public.organization_invitations to authenticated;
-grant select,insert,update on public.cases,public.tasks to authenticated;
-grant select,insert,update on public.documents,public.document_versions to authenticated;
-grant select,insert,update on public.human_reviews to authenticated;
+grant select on public.organizations,public.organization_memberships,public.organization_invitations to authenticated;
+grant update(name,legal_country,primary_industry,enabled_industries,settings) on public.organizations to authenticated;
+grant update(role,status) on public.organization_memberships to authenticated;
+grant insert on public.organization_invitations to authenticated;
+grant update(status) on public.organization_invitations to authenticated;
+grant select,insert on public.cases,public.tasks to authenticated;
+grant update(title,industry,workflow_type,status,priority,assigned_user_id,due_at,jurisdiction,counterparty_name,summary) on public.cases to authenticated;
+grant update(case_id,title,description,status,priority,assigned_user_id,due_at,requires_human_approval) on public.tasks to authenticated;
+grant select,insert on public.documents,public.document_versions to authenticated;
+grant select,insert on public.human_reviews to authenticated;
+grant update(status,decision_rationale,corrected_resolution,reviewed_by,reviewed_at) on public.human_reviews to authenticated;
 grant select on public.audit_events to authenticated;
-grant select,update on public.notifications to authenticated;
+grant select on public.notifications to authenticated;
+grant update(read_at) on public.notifications to authenticated;
 revoke insert,update,delete on public.audit_events from authenticated;
 revoke delete on all tables in schema public from anon,authenticated;
 
