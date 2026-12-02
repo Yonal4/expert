@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {buildIndustryReportHtml} from '../src/services/industryReport';
 import {IndustryIntegrationRegistry} from '../server/integrations/industryIntegrationRegistry';
+import {createScanCallbackSignature,verifyScanCallbackSignature} from '../server/integrations/signedScanCallback';
 
 const report=buildIndustryReportHtml({
  organizationName:'ACME <Operations>',
@@ -23,4 +24,9 @@ const missing=await registry.list('trade');
 assert.equal(missing[0].state,'not_configured','Unconnected external systems must be reported honestly.');
 registry.register({providerId:'synthetic-test',industry:'trade',capabilities:['trade.shipment_tracking'],healthCheck:async()=>({ok:true,detail:'Synthetic connection verified.'})});
 assert.equal((await registry.list('trade'))[0].state,'connected','Registered adapters must expose their verified health result.');
-console.log('Customer workflow report and integration checks: ALL PASSED');
+const raw=Buffer.from('{"documentId":"synthetic"}','utf8'),timestamp='1764662400',secret='synthetic-shared-secret';
+const signature=createScanCallbackSignature(secret,timestamp,raw),nowMs=Number(timestamp)*1000;
+assert.equal(verifyScanCallbackSignature(secret,timestamp,raw,signature,nowMs),true,'Valid scanner HMAC must verify.');
+assert.equal(verifyScanCallbackSignature(secret,timestamp,Buffer.from('{"documentId":"other"}'),signature,nowMs),false,'Modified callback bytes must fail verification.');
+assert.equal(verifyScanCallbackSignature(secret,timestamp,raw,signature,nowMs+301000),false,'Expired scanner callbacks must fail.');
+console.log('Customer workflow, integration, report, and scanner-signature checks: ALL PASSED');
