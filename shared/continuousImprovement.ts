@@ -38,7 +38,7 @@ export function calculateImprovementMetrics(input:{
   const latencies=runs.map(r=>r.latency_ms).filter((n):n is number=>typeof n==='number'&&Number.isFinite(n)&&n>=0);
   return {
     extractionAccuracy:rate(input.evaluation?.correct??0,evaluations),
-    validationErrorRate:rate(runs.filter(r=>r.output?.findings?.some(f=>f.severity==='high'||f.severity==='critical')).length,runs.length),
+    validationErrorRate:rate(runs.filter(r=>r.status==='cannot_determine'||r.output?.findings?.some(f=>f.severity==='high'||f.severity==='critical')).length,runs.length),
     humanCorrectionRate:rate(new Set(input.feedback.filter(f=>f.feedback_type==='correction'&&f.ai_run_id).map(f=>f.ai_run_id)).size||input.feedback.filter(f=>f.feedback_type==='correction').length,runs.length),
     escalationRate:rate(runs.filter(r=>r.status==='escalated').length,runs.length),
     taskCompletionRate:rate(input.tasks.filter(t=>t.status==='completed').length,input.tasks.length),
