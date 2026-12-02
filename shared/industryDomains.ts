@@ -83,6 +83,7 @@ export function enforceIndustryOutputBoundary<T extends Record<string,unknown>>(
  };
  const next={...output};
  next.summary=cleanText(next.summary) as T[keyof T];
+ next.escalation_reason=cleanText(next.escalation_reason) as T[keyof T];
  if(Array.isArray(next.recommended_actions))next.recommended_actions=next.recommended_actions.map(cleanText).filter((value,index,array)=>typeof value==='string'&&array.indexOf(value)===index) as T[keyof T];
  if(Array.isArray(next.findings))next.findings=next.findings.map(item=>{
   if(!item||typeof item!=='object')return item;
@@ -95,6 +96,7 @@ export function enforceIndustryOutputBoundary<T extends Record<string,unknown>>(
   next.human_review_required=true as T[keyof T];
   next.status='escalated' as T[keyof T];
   next.escalation_reason=safeNote as T[keyof T];
+  next.recommended_actions=[safeNote] as T[keyof T];
  }
  return next;
 }
