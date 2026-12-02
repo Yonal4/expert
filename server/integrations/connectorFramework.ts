@@ -11,12 +11,12 @@ export interface ConnectorAdapter {
  readonly supportsPkce:boolean;
  readonly requiresRefreshToken?:boolean;
  isConfigured?():boolean;
- buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean}):string;
- exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string;requestedScopes?:string[]}):Promise<OAuthTokens>;
- refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal}):Promise<OAuthTokens>;
- getAccount?(tokens:OAuthTokens):Promise<{accountId:string;email?:string}>;
- listResources?(tokens:OAuthTokens):Promise<Array<Record<string,unknown>>>;
- revoke(input:OAuthTokens):Promise<void>;
+ buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean;providerData?:Record<string,string>}):string;
+ exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string;requestedScopes?:string[];providerData?:Record<string,string>}):Promise<OAuthTokens>;
+ refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal;providerData?:Record<string,string>}):Promise<OAuthTokens>;
+ getAccount?(tokens:OAuthTokens,providerData?:Record<string,string>):Promise<{accountId:string;email?:string}>;
+ listResources?(tokens:OAuthTokens,providerData?:Record<string,string>):Promise<Array<Record<string,unknown>>>;
+ verifyCallback?(input:{query:Record<string,string|string[]|undefined>;providerData?:Record<string,string>}):void;\n revoke(input:OAuthTokens,providerData?:Record<string,string>):Promise<void|boolean>;
  verifyWebhook(input:{headers:Record<string,string|undefined>;body:Buffer}):Promise<{deliveryId:string}>;
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord;
  sync(input:{organizationId:string;connectionId:string;cursor?:string;tokens?:OAuthTokens;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>;
@@ -49,12 +49,12 @@ export async function retryTransient<T>(operation:(signal:AbortSignal)=>Promise<
  throw new Error('Connector retry limit reached.');
 }
 const refreshFlights=new Map<string,Promise<OAuthTokens>>();
-export async function freshOAuthTokens(input:{tenantConnectionKey:string;tokens:OAuthTokens;adapter:ConnectorAdapter;persist:(tokens:OAuthTokens)=>Promise<void>;now?:number;refreshSkewMs?:number}):Promise<OAuthTokens>{
+export async function freshOAuthTokens(input:{tenantConnectionKey:string;tokens:OAuthTokens;adapter:ConnectorAdapter;persist:(tokens:OAuthTokens)=>Promise<void>;providerData?:Record<string,string>;now?:number;refreshSkewMs?:number}):Promise<OAuthTokens>{
  const {tenantConnectionKey,tokens,adapter,persist}=input,now=input.now??Date.now(),skew=input.refreshSkewMs??60_000;
  if(tokens.expiresAt&&Date.parse(tokens.expiresAt)>now+skew)return tokens;
  if(!tokens.refreshToken)throw new Error('Provider authorization must be renewed before synchronization.');
  const existing=refreshFlights.get(tenantConnectionKey);if(existing)return existing;
- const flight=(async()=>{const refreshed=OAuthTokensSchema.parse(await adapter.refreshTokens({refreshToken:tokens.refreshToken!,scopes:tokens.scopes}));await persist(refreshed);return refreshed;})();
+ const flight=(async()=>{const refreshed=OAuthTokensSchema.parse(await adapter.refreshTokens({refreshToken:tokens.refreshToken!,scopes:tokens.scopes,providerData:input.providerData}));await persist(refreshed);return refreshed;})();
  refreshFlights.set(tenantConnectionKey,flight);
  try{return await flight;}finally{refreshFlights.delete(tenantConnectionKey);}
 }
