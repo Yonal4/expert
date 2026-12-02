@@ -30,6 +30,25 @@ create table public.improvement_feedback (
   foreign key (organization_id,ai_run_id) references public.industry_ai_runs(organization_id,id) on delete cascade,
   unique (organization_id,id)
 );
+
+create or replace function public.validate_improvement_feedback_scope()
+returns trigger language plpgsql set search_path=public,pg_temp as $
+declare run_case uuid; run_industry text; run_workflow text; task_case uuid;
+begin
+ select case_id,industry,task_type into run_case,run_industry,run_workflow from public.industry_ai_runs
+  where organization_id=new.organization_id and id=new.ai_run_id;
+ if not found or run_case<>new.case_id or run_industry<>new.industry or run_workflow<>new.workflow_type then
+  raise exception 'feedback must match its tenant AI run and case' using errcode='23514';
+ end if;
+ if new.task_id is not null then
+  select case_id into task_case from public.tasks where organization_id=new.organization_id and id=new.task_id;
+  if not found or task_case is distinct from new.case_id then raise exception 'feedback task must belong to the same case' using errcode='23514'; end if;
+ end if;
+ return new;
+end $;
+create trigger improvement_feedback_scope_guard before insert on public.improvement_feedback
+for each row execute function public.validate_improvement_feedback_scope();
+
 create index improvement_feedback_org_created on public.improvement_feedback(organization_id,created_at desc);
 create index improvement_feedback_org_review on public.improvement_feedback(organization_id,status,created_at desc);
 
