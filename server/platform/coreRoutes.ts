@@ -3,6 +3,7 @@ import express, { Router, type NextFunction, type Request, type Response } from 
 import { INDUSTRY_MODULES, enforceIndustryOutputBoundary, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../../shared/industryDomains';
 import type { IndustryId } from '../../shared/types';
 import { toContractIndustry } from '../../shared/intelligenceContract';
+import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 
 type JsonObject = Record<string, unknown>;
@@ -641,11 +642,17 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     const row=value as JsonObject;return{id:String(row.id),title:String(row.title),jurisdiction:String(row.jurisdiction),sourceReference:String(row.source_reference),content:String(row.content).slice(0,4000)};
   }):[];
   const checks=runIndustryRules(industry,ruleDocs);
+  const userPrompt=text(b.userPrompt??'Review this case using the selected workflow.', 'Workflow instructions',1,3000);
+  const activePromptRows=await rest('improvement_prompt_versions?select=id,system_prompt&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
+  const activePrompt=Array.isArray(activePromptRows)&&activePromptRows.length?activePromptRows[0] as JsonObject:null;
+  const requestSnapshot={caseId,taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,userPrompt,
+    documents:documents.map(d=>({id:d.id,fileName:d.fileName,classification:d.classification,contentText:d.contentText})),
+    approvedKnowledge:approvedKnowledge.map(k=>({id:k.id,title:k.title,jurisdiction:k.jurisdiction,sourceReference:k.sourceReference,content:k.content}))};
   let result: Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
   try { result=await runSharedIntelligencePipeline({
     industry:toContractIndustry(industry),taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,
-    userPrompt:text(b.userPrompt??'Review this case using the selected workflow.', 'Workflow instructions',1,3000),
-    documents,approvedKnowledge,
+    userPrompt,documents,approvedKnowledge,
+    systemPromptOverride:activePrompt?String(activePrompt.system_prompt):undefined,
     deterministicValidations:checks.map(x=>({ruleId:x.ruleId,ruleTitle:x.title,severity:x.severity,message:x.message}))
   }); } catch { throw new HttpError(503,'Industry AI service is unavailable or its response could not be validated.'); }
   const output=enforceIndustryOutputBoundary(industry,{...result.output,human_review_required:true,
@@ -653,7 +660,8 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   if(!result.contractValidation.valid)throw new HttpError(502,'AI output did not meet the required response contract.');
   const runRows=await rest('industry_ai_runs?select=id,created_at,status',ctx,'POST',{
     organization_id:org,case_id:caseId,industry,task_type:taskType,jurisdiction,source_document_ids:documents.map(d=>d.id),
-    knowledge_source_ids:approvedKnowledge.map(k=>k.id),provider_name:result.provider,model_name:result.modelUsed,contract_version:'shared-intelligence-v1',
+    knowledge_source_ids:approvedKnowledge.map(k=>k.id),prompt_version_id:activePrompt?.id??null,request_snapshot:requestSnapshot,
+    provider_name:result.provider,model_name:result.modelUsed,contract_version:'shared-intelligence-v1',
     input_tokens:result.usage.inputTokens,output_tokens:result.usage.outputTokens,total_tokens:result.usage.totalTokens,latency_ms:result.latencyMs,
     output,status:output.status,human_review_required:true,actor_user_id:ctx.user.id
   },'return=representation');
