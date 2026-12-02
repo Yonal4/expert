@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type {IntegrationProvider} from '../../shared/integrations';
-export const OAuthTokensSchema=z.object({accessToken:z.string().min(1).max(16384),refreshToken:z.string().min(1).max(16384).optional(),expiresAt:z.string().datetime().optional(),scopes:z.array(z.string().min(1).max(200)).max(100)}).strict();
+export const OAuthTokensSchema=z.object({accessToken:z.string().min(1).max(16384),refreshToken:z.string().min(1).max(16384).optional(),expiresAt:z.string().datetime({offset:true}).optional(),scopes:z.array(z.string().min(1).max(200)).max(100)}).strict();
 export type OAuthTokens=z.infer<typeof OAuthTokensSchema>;
 export const NormalizedExternalRecordSchema=z.object({organizationId:z.string().uuid(),providerId:z.string().min(2).max(80),externalId:z.string().min(1).max(300),recordType:z.string().min(1).max(100),sourceMetadata:z.record(z.string(),z.unknown()),payload:z.record(z.string(),z.unknown())}).strict();
 export type NormalizedExternalRecord=z.infer<typeof NormalizedExternalRecordSchema>;
