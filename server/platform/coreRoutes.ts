@@ -6,6 +6,7 @@ import { toContractIndustry } from '../../shared/intelligenceContract';
 import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 import {industryIntegrationRegistry} from '../integrations/industryIntegrationRegistry';
+import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
 type JsonObject = Record<string, unknown>;
 type PlatformUser = { id: string; email: string; fullName: string; title: string; createdAt: string };
@@ -39,11 +40,8 @@ function validateUploadSignature(mime:string,bytes:Buffer):void {
 }
 function verifyScanSignature(req:Request):void {
  const timestamp=String(req.headers['x-scan-timestamp']??''),signature=String(req.headers['x-scan-signature']??'');
- const seconds=Number(timestamp),raw=(req as Request&{rawBody?:Buffer}).rawBody;
- if(!raw||!Number.isInteger(seconds)||Math.abs(Date.now()/1000-seconds)>300||!/^sha256=[a-f0-9]{64}$/i.test(signature))throw new HttpError(401,'Invalid or expired scanner signature.');
- const expected=crypto.createHmac('sha256',scanWebhookSecret()).update(timestamp+'.').update(raw).digest();
- const provided=Buffer.from(signature.slice(7),'hex');
- if(provided.length!==expected.length||!crypto.timingSafeEqual(provided,expected))throw new HttpError(401,'Invalid scanner signature.');
+ const raw=(req as Request&{rawBody?:Buffer}).rawBody;
+ if(!verifyScanCallbackSignature(scanWebhookSecret(),timestamp,raw,signature))throw new HttpError(401,'Invalid or expired scanner signature.');
 }
 
 function bodyObject(value: unknown): JsonObject {
