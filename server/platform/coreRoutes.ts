@@ -376,7 +376,8 @@ router.get('/organizations/:orgId/integrations/:providerId/resources',authRequir
  if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted provider credentials are unavailable.');
  const stored=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
  const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(stored.encrypted_access_token)),key),refreshToken:stored.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(stored.encrypted_refresh_token)),key):undefined,expiresAt:stored.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
- const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,persist:async next=>{
+ const providerData=providerId==='shopify'?{shop:normalizeShopifyDomain(String(connection.external_account_ref??''))}:undefined;
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,providerData,persist:async next=>{
   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
  }});
  const resources=await adapter.listResources(fresh,providerData);
@@ -392,12 +393,12 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
    const org=uuid(payload.orgId,'Organization ID'),userId=uuid(payload.userId,'User ID'),nonce=uuid(payload.nonce,'OAuth nonce');
    if(payload.providerId!==providerId||typeof payload.redirectUri!=='string'||!Array.isArray(payload.scopes))throw new HttpError(400,'OAuth callback mismatch.');
    if(typeof req.query.error==='string'||!code)throw new HttpError(400,'Authorization was cancelled.');
-   const consumed=await serviceRest('/rest/v1/integration_oauth_states?nonce=eq.'+nonce+'&organization_id=eq.'+org+'&user_id=eq.'+userId+'&provider_id=eq.'+providerId+'&consumed_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString()),{consumed_at:new Date().toISOString()},'PATCH','return=representation');
-   if(!Array.isArray(consumed)||!consumed.length)throw new HttpError(409,'OAuth state was already used or expired.');
    const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Provider adapter is not enabled.');
    if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,'Provider credentials are not configured.');
    const providerData=payload.providerData&&typeof payload.providerData==='object'?payload.providerData as Record<string,string>:{};
    adapter.verifyCallback?.({query:req.query as Record<string,string|string[]|undefined>,providerData});
+   const consumed=await serviceRest('/rest/v1/integration_oauth_states?nonce=eq.'+nonce+'&organization_id=eq.'+org+'&user_id=eq.'+userId+'&provider_id=eq.'+providerId+'&consumed_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString()),{consumed_at:new Date().toISOString()},'PATCH','return=representation');
+   if(!Array.isArray(consumed)||!consumed.length)throw new HttpError(409,'OAuth state was already used or expired.');
    const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
    if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'Authorizing user no longer has organization access.');
    const requested=payload.scopes as string[],exchanged=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined,requestedScopes:requested,providerData}));
@@ -1073,6 +1074,27 @@ router.post('/organizations/:orgId/improvement/prompts/:promptId/rollback',authR
   res.status(201).json({approvalId:uuid(approval,'Release approval ID'),action:'rollback'});
 }));
 
+router.post('/integrations/shopify/webhooks/app-uninstalled',asyncHandler(async(req,res)=>{
+ const rawBody=(req as PlatformRequest).rawBody??(Buffer.isBuffer(req.body)?req.body:undefined);
+ if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Shopify webhook body is missing or too large.');
+ const shopHeader=String(req.headers['x-shopify-shop-domain']??'');
+ let shop:string;try{shop=normalizeShopifyDomain(shopHeader);}catch{throw new HttpError(400,'Shopify webhook store domain is invalid.');}
+ await shopifyAdapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':String(req.headers['x-shopify-hmac-sha256']??''),'x-shopify-webhook-id':String(req.headers['x-shopify-webhook-id']??'')},body:rawBody});
+ const deliveryId=String(req.headers['x-shopify-webhook-id']??''),digest=crypto.createHash('sha256').update(rawBody).digest('hex');
+ const connections=await serviceRest('/rest/v1/integration_connections?select=id,organization_id,provider_id&provider_id=eq.shopify&external_account_ref=eq.'+encodeURIComponent(shop));
+ if(!Array.isArray(connections)){res.status(202).json({accepted:true,matchedConnections:0});return;}
+ for(const item of connections as JsonObject[]){
+  const org=String(item.organization_id),connectionId=String(item.id);
+  const saved=await serviceRest('/rest/v1/integration_webhook_events?on_conflict=organization_id,connection_id,delivery_id',{organization_id:org,connection_id:connectionId,provider_id:'shopify',delivery_id:deliveryId,payload_sha256:digest,status:'received'},'POST','resolution=ignore-duplicates,return=representation');
+  if(!Array.isArray(saved)||!saved.length)continue;
+  await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connectionId,undefined,'DELETE');
+  await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connectionId,{status:'revoked',last_error_code:null,updated_at:new Date().toISOString()},'PATCH','return=minimal');
+  await serviceRest('/rest/v1/integration_webhook_events?organization_id=eq.'+org+'&connection_id=eq.'+connectionId+'&delivery_id=eq.'+encodeURIComponent(deliveryId),{status:'processed',processed_at:new Date().toISOString()},'PATCH','return=minimal');
+  await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,connection_id:connectionId,provider_id:'shopify',action:'disconnected',outcome:'success',summary:'Shopify confirmed app uninstall; encrypted credentials were removed.',metadata:{delivery_hash:crypto.createHash('sha256').update(deliveryId).digest('hex'),remote_revocation_confirmed:true}},'POST','return=minimal');
+  await serviceRest('/rest/v1/audit_events',{organization_id:org,action:'integration.disconnected',entity_type:'integration_connection',entity_id:connectionId,metadata:{provider_id:'shopify',remote_revocation_confirmed:true,source:'shopify_app_uninstalled_webhook'}},'POST','return=minimal');
+ }
+ res.status(202).json({accepted:true,matchedConnections:connections.length,processed:true});
+}));
 router.post('/integrations/webhooks/:providerId/:connectionId',asyncHandler(async(req,res)=>{
  const providerId=text(req.params.providerId,'Provider ID',2,80),connectionId=uuid(req.params.connectionId,'Connection ID'),rawBody=(req as PlatformRequest).rawBody??(Buffer.isBuffer(req.body)?req.body:undefined);
  if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Webhook body is missing or too large.');
@@ -1402,7 +1424,8 @@ router.get('/organizations/:orgId/integrations/:providerId/account',authRequired
  if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted provider credentials are unavailable.');
  const record=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
  const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(record.encrypted_access_token)),key),refreshToken:record.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_refresh_token)),key):undefined,expiresAt:record.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
- const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,persist:async next=>{
+ const providerData=providerId==='shopify'?{shop:normalizeShopifyDomain(String(connection.external_account_ref??''))}:undefined;
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,providerData,persist:async next=>{
   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
  }});
  try{const account=await adapter.getAccount(fresh);res.json({status:'connected',account:{email:account.email??connection.external_account_ref??null}});}
