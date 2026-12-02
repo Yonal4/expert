@@ -149,14 +149,14 @@ export function PlatformCoreView(){
    {error&&<p className="pc-error pc-banner" role="alert">{error}<button onClick={()=>setError('')}>Dismiss</button></p>}{notice&&<p className="pc-notice pc-banner" role="status">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></p>}
    {busy&&<p className="pc-muted" role="status">Updating…</p>}
    {tab==='overview'&&<div className="pc-overview">
-    <section className="pc-welcome"><div><span className="pc-live-dot"/> <span>LIVE WORKSPACE</span><p>One clear view of your team’s work, decisions and documents.</p></div><button className="pc-primary" onClick={()=>goTo('cases')}><span>＋</span> Create a case</button></section>
+    <section className="pc-welcome"><div><span className="pc-live-dot"/> <span>LIVE WORKSPACE</span><p>One clear view of your team’s work, decisions and documents.</p></div>{role!=='operator'?<button className="pc-primary" onClick={()=>goTo('cases')}><span>＋</span> Create a case</button>:<button className="pc-secondary" onClick={()=>goTo('reviews')}>Open review queue <ChevronRight size={14}/></button>}</section>
     <section className="pc-stats" aria-label="Workspace overview">
      {[
       {label:'Active cases',value:(records.cases??[]).filter(x=>x.status!=='closed').length,detail:'Open across all industries',Icon:FolderKanban,tone:'teal'},
       {label:'Open tasks',value:(records.tasks??[]).filter(x=>x.status!=='completed').length,detail:'Work in progress',Icon:ListTodo,tone:'blue'},
       {label:'Pending approvals',value:(records.reviews??[]).filter(x=>x.status==='pending').length,detail:'Waiting for human review',Icon:CheckCircle2,tone:'amber'},
       {label:'Private documents',value:(records.documents??[]).length,detail:'Stored in this workspace',Icon:FileText,tone:'violet'},
-      {label:'Validation pass rate',value:validationPassRate===null?'—':validationPassRate+'%',detail:runSampleCount?runSampleCount+' AI runs · no high-severity findings':'No AI run data yet',Icon:ShieldCheck,tone:'green'}
+      {label:'Validation performance',value:validationPassRate===null?'—':validationPassRate+'%',detail:runSampleCount?runSampleCount+' AI runs · no high-severity findings':'No AI run data yet',Icon:ShieldCheck,tone:'green'}
      ].map(metric=><article className="pc-card pc-stat" key={metric.label}><div className={'pc-stat-icon tone-'+metric.tone}><metric.Icon size={18}/></div><div className="pc-stat-copy"><span>{metric.label}</span><strong>{metric.value}</strong><small>{metric.detail}</small></div></article>)}
     </section>
     <div className="pc-overview-grid">
