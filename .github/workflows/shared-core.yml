@@ -12,6 +12,22 @@ on:
 jobs:
   app:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: expertos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d expertos_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/expertos_test
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -19,3 +35,12 @@ jobs:
       - run: bun run lint
       - run: bun run build
       - run: bun run scripts/run-intelligence-tests.ts
+      - name: Prepare Supabase test surface
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes postgresql-client
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/bootstrap.sql
+      - name: Apply shared core migration
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020001_shared_core.sql
+      - name: Verify tenant isolation and task permissions
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/shared_core_tenant_isolation.sql
