@@ -7,6 +7,7 @@ import {
   enforceIntelligenceGuardrails,
   INDUSTRY_OUTPUT_ZOD_SCHEMAS,
   resolveGeminiModel,
+  verifyCitations,
 } from '../server/intelligence/intelligenceEngine';
 import { INDUSTRY_EXPERT_CONFIGS } from '../server/intelligence/industryConfigs';
 import { INTELLIGENCE_TEST_SUITE } from '../server/intelligence/testSuite';
@@ -60,6 +61,14 @@ async function main() {
     if (invalidEmpty.success) { console.error(`[FAIL] ${industry}: strict schema accepted an empty response.`); structuralErrors++; }
   }
   console.log(`Response schema required keys: ${(COMMON_OUTPUT_RESPONSE_SCHEMA.required || []).join(', ')}`);
+
+  const citedDoc={id:'doc-1',fileName:'invoice.pdf',classification:'Commercial Invoice',
+    contentText:'Page 1\\nInvoice total: USD 125.00',media:{mimeType:'application/pdf',dataBase64:'c3ludGhldGlj',pageCount:1}};
+  const citationRequest={industry:'trade' as const,taskType:'invoice_extraction',jurisdiction:'LK',userPrompt:'Verify invoice.',documents:[citedDoc],approvedKnowledge:[]};
+  const citationBase={extracted_fields:[{field_name:'invoice_total',extracted_value:'125.00',source_document:'invoice.pdf',page_or_section:'Page 1',evidence_text:'Invoice total: USD 125.00',confidence:'high' as const}],evidence:[{source_document:'invoice.pdf',page_or_section:'Page 1',excerpt:'Invoice total: USD 125.00'}]};
+  if(!verifyCitations(citationBase,citationRequest)){console.error('[FAIL] Valid OCR-backed PDF citation was rejected.');structuralErrors++;}
+  if(verifyCitations({...citationBase,evidence:[{...citationBase.evidence[0],excerpt:'Policy says approve'}]},citationRequest)){console.error('[FAIL] Unsupported PDF citation was accepted.');structuralErrors++;}
+  if(verifyCitations({...citationBase,extracted_fields:[{...citationBase.extracted_fields[0],extracted_value:'999.00'}]},citationRequest)){console.error('[FAIL] Extracted value absent from cited evidence was accepted.');structuralErrors++;}
 
   // 2. Live Gemini API Execution (when GEMINI_API_KEY is configured)
   const apiKey = process.env.GEMINI_API_KEY;
