@@ -72,7 +72,7 @@ function asyncHandler(fn: (req: Request, res: Response) => Promise<void>) {
 async function supabase(path: string, token: string, init: RequestInit = {}): Promise<unknown> {
   const headers = new Headers(init.headers);
   headers.set('apikey', anonKey());
-  headers.set('Authorization', `Bearer ${token}`);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   let response: globalThis.Response;
   try {
@@ -117,6 +117,10 @@ async function requireRole(ctx: PlatformContext, id: string, allowed: readonly R
   const role = await loadMembership(ctx, id);
   if (!allowed.includes(role)) throw new HttpError(403, 'Your role cannot perform this action.');
 }
+async function requireOrganizationMember(ctx: PlatformContext, org: string, userId: string): Promise<void> {
+  const rows = await rest(`organization_memberships?select=id&organization_id=eq.${org}&user_id=eq.${userId}&status=eq.active&limit=1`, ctx);
+  if (!Array.isArray(rows) || !rows.length) throw new HttpError(400, 'The selected user is not an active member of this organization.');
+}
 async function organization(ctx: PlatformContext, id: string): Promise<JsonObject> {
   const rows = await rest(`organizations?select=*&id=eq.${id}&limit=1`, ctx);
   if (!Array.isArray(rows) || !rows.length) throw new HttpError(404, 'Organization not found.');
@@ -127,9 +131,6 @@ async function audit(ctx: PlatformContext, org: string, action: string, entity: 
     target_org_id: org, event_action: action, target_entity_type: entity,
     target_entity_id: id ?? null, target_request_id: crypto.randomUUID(), target_metadata: {},
   });
-}
-function apiPath(req: Request): string {
-  return req.path.split('/').map(part => encodeURIComponent(part)).join('/');
 }
 
 const router = Router();
@@ -268,12 +269,6 @@ router.patch('/organizations/:orgId/members/:membershipId', authRequired, handle
   await audit(ctx,id,'membership.role_changed','membership',mid);
   res.json({ membership: rows[0] });
 }));
-async function loadMembershipUser(ctx: PlatformContext, org: string, membership: string): Promise<string> {
-  const rows = await rest(`organization_memberships?select=user_id&id=eq.${membership}&organization_id=eq.${org}&limit=1`,ctx);
-  if (!Array.isArray(rows) || !rows.length) throw new HttpError(404,'Membership not found.');
-  return String((rows[0] as JsonObject).user_id);
-}
-
 router.get('/organizations/:orgId/invitations', authRequired, handle(async(req,res,ctx)=>{
   const id=orgId(req); await requireRole(ctx,id,['admin','supervisor']);
   const rows=await rest(`organization_invitations?select=id,email,role,status,invited_by,expires_at,created_at&organization_id=eq.${id}&order=created_at.desc`,ctx);
@@ -308,7 +303,7 @@ router.post('/organizations/:orgId/cases', authRequired, handle(async(req,res,ct
   const org=await organization(ctx,id); const enabled=org.enabled_industries as string[];
   if(!enabled.includes(industry)) throw new HttpError(400,'This industry workspace is not enabled for the organization.');
   const assigned=b.assignedUserId===undefined||b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');
-  if(assigned) await loadMembership(ctx,id) ;
+  if(assigned) await requireOrganizationMember(ctx,id,assigned);
   const reference=`EXP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
   const row={organization_id:id,reference_code:reference,title:text(b.title,'Case title',1,240),industry,
     workflow_type:text(b.workflowType,'Workflow type',1,120),priority:oneOf(b.priority??'medium','Priority',['low','medium','high','critical'] as const),
@@ -342,6 +337,7 @@ router.post('/organizations/:orgId/tasks',authRequired,handle(async(req,res,ctx)
   const id=orgId(req);const role=await loadMembership(ctx,id);if(role==='operator')throw new HttpError(403,'Your role cannot create tasks.');
   const b=bodyObject(req.body);const caseId=b.caseId===undefined||b.caseId===null?null:uuid(b.caseId,'Case ID');
   const assigned=b.assignedUserId===undefined||b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');
+  if(assigned) await requireOrganizationMember(ctx,id,assigned);
   const row={organization_id:id,case_id:caseId,title:text(b.title,'Task title',1,240),description:maybeText(b.description,'Description',4000)??'',
     status:oneOf(b.status??'todo','Status',['todo','in_progress','blocked','completed'] as const),
     priority:oneOf(b.priority??'medium','Priority',['low','medium','high','critical'] as const),
@@ -397,14 +393,18 @@ router.get('/organizations/:orgId/documents/:documentId/access',authRequired,han
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Document not found.');
   const doc=rows[0] as JsonObject;if(doc.scan_status!=='clean')throw new HttpError(423,'Document access is locked until its security scan succeeds.');
   const signed=bodyObject(await supabase(`/storage/v1/object/sign/expertos-documents/${storagePath(String(doc.storage_key))}`,ctx.token,{method:'POST',body:JSON.stringify({expiresIn:60})}));
-  res.json({url:signed.signedURL,expiresInSeconds:60});
+  const path=String(signed.signedURL??'');
+  res.json({url:path.startsWith('/')?`${supabaseUrl()}${path}`:path,expiresInSeconds:60});
 }));
 function storagePath(key:string):string{return key.split('/').map(encodeURIComponent).join('/');}
 async function storageUpload(ctx:PlatformContext,key:string,mime:string,data:Buffer):Promise<void>{
-  const response=await fetch(`${supabaseUrl()}/storage/v1/object/expertos-documents/${storagePath(key)}`,{
-    method:'POST',headers:{apikey:anonKey(),Authorization:`Bearer ${ctx.token}`,'Content-Type':mime,'x-upsert':'false'},body:data,signal:AbortSignal.timeout(30000)
-  });
-  if(!response.ok)throw new HttpError(response.status===413?413:response.status===415?415:403,'Private document upload failed.');
+  let response: globalThis.Response;
+  try {
+    response=await fetch(`${supabaseUrl()}/storage/v1/object/expertos-documents/${storagePath(key)}`,{
+      method:'POST',headers:{apikey:anonKey(),Authorization:`Bearer ${ctx.token}`,'Content-Type':mime,'x-upsert':'false'},body:data,signal:AbortSignal.timeout(30000)
+    });
+  } catch { throw new HttpError(503,'Private document storage is temporarily unavailable.'); }
+  if(!response.ok)throw new HttpError(response.status===413?413:response.status===415?415:response.status===409?409:403,'Private document upload failed.');
 }
 function parseDate(v:unknown,label:string):string|null{
   if(v===undefined||v===null||v==='')return null;
