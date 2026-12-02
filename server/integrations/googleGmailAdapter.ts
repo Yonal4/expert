@@ -30,7 +30,7 @@ export class GoogleGmailAdapter implements ConnectorAdapter{
   url.searchParams.set('client_id',clientId);url.searchParams.set('redirect_uri',input.redirectUri);url.searchParams.set('response_type','code');
   url.searchParams.set('scope',input.scopes.join(' '));url.searchParams.set('state',input.state);url.searchParams.set('access_type','offline');url.searchParams.set('include_granted_scopes','true');
   if(input.codeVerifier){url.searchParams.set('code_challenge',crypto.createHash('sha256').update(input.codeVerifier).digest('base64url'));url.searchParams.set('code_challenge_method','S256');}
-  if(input.forceConsent)url.searchParams.set('prompt','consent');
+  url.searchParams.set('prompt',input.forceConsent?'select_account consent':'select_account');
   return url.toString();
  }
  private async tokenRequest(params:Record<string,string>,signal?:AbortSignal){
