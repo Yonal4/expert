@@ -51,3 +51,10 @@ Document uploads now verify basic file signatures before storage. A signed scann
 Industry integration adapters now have a typed registry and health-status endpoint. The registry reports unconfigured adapters honestly. No shipping, insurer, payer, bank, ledger, or tax authority adapter is connected. See [industry integration setup](INDUSTRY_INTEGRATIONS.md).
 
 CI includes migration and synthetic tests for citation verification, report escaping, integration status, case/task progression, and human approval gating. Live AI, scanner, and vendor-provider behavior still requires configured services and dedicated integration tests.
+
+
+## Integration framework update (2026-12-02)
+
+The organization workspace now has a searchable integrations marketplace backed by tenant-scoped connection, sync, event, activity and normalized-record tables. Connector adapters declare provider-approved scopes and PKCE support; the shared server flow records one-use OAuth state, stores tokens only as AES-256-GCM envelopes, and requires adapter-confirmed provider revocation before local disconnect. Webhooks are raw-body bounded, rate-limited, adapter-signature checked and idempotently persisted. Human approval helpers guard consequential integration actions.
+
+The marketplace catalog covers the requested provider categories, but no third-party business adapter or background synchronization worker is registered. OAuth connect attempts remain unavailable until a provider adapter and customer credentials/approvals are configured. See [integration setup and provider requirements](INTEGRATIONS_FRAMEWORK.md).
