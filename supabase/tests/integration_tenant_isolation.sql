@@ -21,7 +21,7 @@ do $$
 begin
  if (select count(*) from public.integration_connections)<>1 then raise exception 'organization A should see only its own connection';end if;
  begin perform * from public.integration_credentials;raise exception 'credential table unexpectedly readable';exception when insufficient_privilege then null;end;
- if not public.disconnect_integration(current_setting('test.integration_org_a')::uuid,'google-drive') then raise exception 'administrator disconnect did not find connection';end if;
+ if not public.disconnect_integration(current_setting('test.integration_org_a')::uuid,'google-drive',false) then raise exception 'administrator disconnect did not find connection';end if;
  if (select status from public.integration_connections where provider_id='google-drive')<>'disconnected' then raise exception 'administrator disconnect status was not recorded';end if;
 end $$;
 reset role;
