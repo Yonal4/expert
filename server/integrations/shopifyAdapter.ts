@@ -48,7 +48,18 @@ export class ShopifyAdapter implements ConnectorAdapter {
  private get clientId(){return this.getEnv('SHOPIFY_CLIENT_ID');}
  private get clientSecret(){return this.getEnv('SHOPIFY_CLIENT_SECRET');}
  private get apiVersion(){return this.getEnv('SHOPIFY_API_VERSION')||DEFAULT_API_VERSION;}
- isConfigured(){return Boolean(this.clientId&&this.clientSecret&&/^20\d{2}-(01|04|07|10)$/.test(this.apiVersion));}
+ isConfigured(){
+  if(!this.clientId||!this.clientSecret||!/^20\d{2}-(01|04|07|10)$/.test(this.apiVersion))return false;
+  try{
+   const callback=new URL(this.getEnv('INTEGRATIONS_OAUTH_REDIRECT_URI')),app=new URL(this.getEnv('EXPERTOS_APP_URL'));
+   const local=new Set(['localhost','127.0.0.1']);
+   if((callback.protocol!=='https:'&&!local.has(callback.hostname))||(app.protocol!=='https:'&&!local.has(app.hostname)))return false;
+   if(!callback.pathname.includes('/api/v1/integrations/oauth/callback'))return false;
+   if(this.getEnv('INTEGRATION_OAUTH_STATE_SECRET').length<32)return false;
+   if(Buffer.from(this.getEnv('INTEGRATION_CREDENTIALS_KEY'),'base64').length!==32)return false;
+   return true;
+  }catch{return false;}
+ }
  validateConnectionInput(input:Record<string,unknown>):ProviderData{
   if(typeof input.storeDomain!=='string')throw new Error('Enter the Shopify store URL to connect.');
   return {shop:normalizeShopifyDomain(input.storeDomain)};
