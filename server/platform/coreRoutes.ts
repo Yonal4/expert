@@ -271,20 +271,33 @@ router.get('/organizations/:orgId/members', authRequired, handle(async (req, res
   }) : [] });
 }));
 router.patch('/organizations/:orgId/members/:membershipId', authRequired, handle(async (req, res, ctx) => {
-  const id = orgId(req); await requireRole(ctx,id,['admin']);
-  const mid = uuid(req.params.membershipId,'Membership ID');
-  const b = bodyObject(req.body); const role = oneOf(b.role,'Role',['admin','supervisor','specialist','operator'] as const);
-  if (role === 'admin' && ctx.user.id !== (await loadMembershipUser(ctx,id,mid))) {
-    throw new HttpError(403,'Only an administrator may grant administrator access.');
+  const id=orgId(req);await requireRole(ctx,id,['admin']);
+  const mid=uuid(req.params.membershipId,'Membership ID');const b=bodyObject(req.body);
+  const existing=await rest(`organization_memberships?select=user_id&id=eq.${mid}&organization_id=eq.${id}&limit=1`,ctx);
+  if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Membership not found.');
+  const targetUser=String((existing[0] as JsonObject).user_id);const patch:JsonObject={};
+  if(b.role!==undefined)patch.role=oneOf(b.role,'Role',['admin','supervisor','specialist','operator'] as const);
+  if(b.status!==undefined){
+    const status=oneOf(b.status,'Membership status',['active','suspended'] as const);
+    if(status==='suspended'&&targetUser===ctx.user.id)throw new HttpError(400,'You cannot suspend your own admin membership.');
+    patch.status=status;
   }
-  const rows = await rest(`organization_memberships?id=eq.${mid}&organization_id=eq.${id}&select=id,user_id,role`,ctx,'PATCH',{role},'return=representation');
-  if (!Array.isArray(rows) || !rows.length) throw new HttpError(404,'Membership not found.');
-  res.json({ membership: rows[0] });
+  if(!Object.keys(patch).length)throw new HttpError(400,'Provide a role or membership status.');
+  const rows=await rest(`organization_memberships?id=eq.${mid}&organization_id=eq.${id}&select=id,user_id,role,status`,ctx,'PATCH',patch,'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Membership not found.');
+  res.json({membership:rows[0]});
 }));
 router.get('/organizations/:orgId/invitations', authRequired, handle(async(req,res,ctx)=>{
   const id=orgId(req); await requireRole(ctx,id,['admin','supervisor']);
   const rows=await rest(`organization_invitations?select=id,email,role,status,invited_by,expires_at,created_at&organization_id=eq.${id}&order=created_at.desc`,ctx);
   res.json({invitations:rows});
+}));
+router.patch('/organizations/:orgId/invitations/:invitationId',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await requireRole(ctx,id,['admin','supervisor']);
+  const invitationId=uuid(req.params.invitationId,'Invitation ID');
+  const rows=await rest(`organization_invitations?id=eq.${invitationId}&organization_id=eq.${id}&status=eq.pending&select=id,status`,ctx,'PATCH',{status:'revoked'},'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Pending invitation not found.');
+  res.json({invitation:rows[0]});
 }));
 router.post('/organizations/:orgId/invitations', authRequired, handle(async(req,res,ctx)=>{
   const id=orgId(req); await requireRole(ctx,id,['admin','supervisor']);
