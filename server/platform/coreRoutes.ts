@@ -1078,8 +1078,10 @@ router.post('/organizations/:orgId/improvement/prompts/:promptId/rollback',authR
 router.post('/integrations/shopify/webhooks/app-uninstalled',asyncHandler(async(req,res)=>{
  const rawBody=(req as PlatformRequest).rawBody??(Buffer.isBuffer(req.body)?req.body:undefined);
  if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Shopify webhook body is missing or too large.');
- const shopHeader=String(req.headers['x-shopify-shop-domain']??'');
- let shop:string;try{shop=normalizeShopifyDomain(shopHeader);}catch{throw new HttpError(400,'Shopify webhook store domain is invalid.');}
+ const shopHeader=String(req.headers['x-shopify-shop-domain']??''),topic=String(req.headers['x-shopify-topic']??'').toLowerCase();
+ if(!shopifyAdapter.isConfigured())throw new HttpError(503,'Shopify webhook verification is not configured.');
+ if(topic!=='app/uninstalled')throw new HttpError(400,'Unexpected Shopify webhook topic.');
+ let shop:string,payload:JsonObject;try{shop=normalizeShopifyDomain(shopHeader);payload=bodyObject(JSON.parse(rawBody.toString('utf8')));const payloadShop=normalizeShopifyDomain(String(payload.myshopify_domain??payload.shop_domain??''));if(payloadShop!==shop)throw new Error('Shop mismatch');}catch{throw new HttpError(400,'Shopify webhook store identity is invalid.');}
  await shopifyAdapter.verifyWebhook({headers:{'x-shopify-hmac-sha256':String(req.headers['x-shopify-hmac-sha256']??''),'x-shopify-webhook-id':String(req.headers['x-shopify-webhook-id']??'')},body:rawBody});
  const deliveryId=String(req.headers['x-shopify-webhook-id']??''),digest=crypto.createHash('sha256').update(rawBody).digest('hex');
  const connections=await serviceRest('/rest/v1/integration_connections?select=id,organization_id,provider_id&provider_id=eq.shopify&external_account_ref=eq.'+encodeURIComponent(shop));
