@@ -93,7 +93,8 @@ create table if not exists public.tasks (
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
-  foreign key (organization_id, case_id) references public.cases(organization_id, id) on delete cascade
+  foreign key (organization_id, case_id) references public.cases(organization_id, id) on delete cascade,
+  unique (organization_id, id)
 );
 
 create table if not exists public.documents (
