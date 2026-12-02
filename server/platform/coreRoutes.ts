@@ -362,6 +362,22 @@ router.get('/organizations/:orgId/integrations/gmail/messages',authRequired,hand
  const messages=await googleGmailAdapter.getRecentMessageMetadata(fresh);
  res.json({messages,contentIncluded:false,storedInExpertos:false});
 }));
+router.get('/organizations/:orgId/integrations/:providerId/resources',authRequired,handle(async(req,res,ctx)=>{
+ const org=orgId(req);await loadMembership(ctx,org);const providerId=text(req.params.providerId,'Provider ID',2,80),adapter=connectorRegistry.get(providerId);
+ if(!adapter?.listResources)throw new HttpError(501,'Read-only resource preview is not enabled for this provider.');
+ const rows=await rest('integration_connections?select=id,status,connected_by,granted_scopes&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1',ctx);
+ if(!Array.isArray(rows)||!rows.length||(rows[0] as JsonObject).status!=='connected')throw new HttpError(404,'This provider is not connected to the organization.');
+ const connection=rows[0] as JsonObject;if(connection.connected_by!==ctx.user.id)throw new HttpError(403,'Only the user who authorized this provider may preview its resources.');
+ const credentials=await serviceRest('/rest/v1/integration_credentials?select=encrypted_access_token,encrypted_refresh_token,token_expires_at&organization_id=eq.'+org+'&connection_id=eq.'+connection.id+'&limit=1');
+ if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted provider credentials are unavailable.');
+ const stored=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
+ const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(stored.encrypted_access_token)),key),refreshToken:stored.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(stored.encrypted_refresh_token)),key):undefined,expiresAt:stored.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,persist:async next=>{
+  await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
+ }});
+ const resources=await adapter.listResources(fresh);
+ res.json({resources,contentIncluded:false,storedInExpertos:false});
+}));
 router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
  const rawProvider=String(req.params.providerId??'unknown');
  void (async()=>{
