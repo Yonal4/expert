@@ -676,13 +676,14 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
 
 router.get('/organizations/:orgId/improvement',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req);await loadMembership(ctx,org);
-  const [feedback,prompts,evaluations,releases,runs,tasks]=await Promise.all([
+  const [feedback,prompts,evaluations,releases,runs,tasks,evaluationCases]=await Promise.all([
     rest('improvement_feedback?select=id,case_id,task_id,ai_run_id,industry,workflow_type,field_key,feedback_type,suggested_value,corrected_value,rationale,status,submitted_by,reviewed_by,review_notes,created_at,reviewed_at&organization_id=eq.'+org+'&order=created_at.desc&limit=200',ctx),
     rest('improvement_prompt_versions?select=id,industry,version,system_prompt,domain_config,status,created_by,created_at,activated_at&organization_id=eq.'+org+'&order=industry.asc,version.desc&limit=100',ctx),
     rest('improvement_evaluation_runs?select=id,industry,baseline_prompt_version_id,candidate_prompt_version_id,status,metrics,case_count,created_by,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=100',ctx),
     rest('improvement_release_approvals?select=id,industry,prompt_version_id,evaluation_run_id,previous_prompt_version_id,action,rationale,approved_by,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=100',ctx),
     rest('industry_ai_runs?select=id,case_id,industry,task_type,status,output,model_name,prompt_version_id,created_at,latency_ms&organization_id=eq.'+org+'&order=created_at.desc&limit=1000',ctx),
-    rest('tasks?select=id,status,case_id,created_at,updated_at&organization_id=eq.'+org+'&limit=1000',ctx)
+    rest('tasks?select=id,status,case_id,created_at,updated_at&organization_id=eq.'+org+'&limit=1000',ctx),
+    rest('improvement_evaluation_cases?select=id,approved_feedback_id,industry,workflow_type,field_key,approved_by,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=500',ctx)
   ]);
   const feedbackRows=Array.isArray(feedback)?feedback as JsonObject[]:[];
   const runRows=Array.isArray(runs)?runs as JsonObject[]:[];
@@ -700,7 +701,7 @@ router.get('/organizations/:orgId/improvement',authRequired,handle(async(req,res
       evaluation:em?{correct:Number(em.candidateCorrect??0),total:Number(em.caseCount??0)}:null
     });
   }
-  res.json({feedback,promptVersions:prompts,evaluationRuns:evaluations,releaseApprovals:releases,metricsByIndustry:byIndustry});
+  res.json({feedback,promptVersions:prompts,evaluationRuns:evaluations,evaluationCases,releaseApprovals:releases,metricsByIndustry:byIndustry});
 }));
 router.get('/organizations/:orgId/improvement/ai-runs',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req);await loadMembership(ctx,org);
@@ -714,6 +715,7 @@ router.post('/organizations/:orgId/improvement/feedback',authRequired,handle(asy
   const org=orgId(req);await requireRole(ctx,org,['admin','supervisor','specialist']);
   const parsed=FeedbackCreateSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Feedback fields are invalid.');
   const input=parsed.data;
+  if(input.taskId){const taskRows=await rest('tasks?select=id&organization_id=eq.'+org+'&case_id=eq.'+input.caseId+'&id=eq.'+input.taskId+'&limit=1',ctx);if(!Array.isArray(taskRows)||!taskRows.length)throw new HttpError(400,'The linked task must belong to the selected case.');}
   const runRows=await rest('industry_ai_runs?select=id,case_id,industry,task_type,jurisdiction,output,request_snapshot&organization_id=eq.'+org+'&id=eq.'+input.aiRunId+'&limit=1',ctx);
   if(!Array.isArray(runRows)||!runRows.length)throw new HttpError(404,'AI run not found in this organization.');
   const run=runRows[0] as JsonObject;
