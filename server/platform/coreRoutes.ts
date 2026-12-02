@@ -966,7 +966,7 @@ router.post('/organizations/:orgId/improvement/prompts/:promptId/rollback',authR
 }));
 
 router.post('/integrations/webhooks/:providerId/:connectionId',asyncHandler(async(req,res)=>{
- const providerId=text(req.params.providerId,'Provider ID',2,80),connectionId=uuid(req.params.connectionId,'Connection ID'),rawBody=(req as PlatformRequest).rawBody;
+ const providerId=text(req.params.providerId,'Provider ID',2,80),connectionId=uuid(req.params.connectionId,'Connection ID'),rawBody=(req as PlatformRequest).rawBody??(Buffer.isBuffer(req.body)?req.body:undefined);
  if(!rawBody||rawBody.length>2_000_000)throw new HttpError(400,'Webhook body is missing or too large.');
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(404,'Webhook adapter is not enabled for this provider.');
  const rows=await serviceRest('/rest/v1/integration_connections?select=id,organization_id,status&provider_id=eq.'+providerId+'&id=eq.'+connectionId+'&limit=1');
@@ -977,8 +977,8 @@ router.post('/integrations/webhooks/:providerId/:connectionId',asyncHandler(asyn
  const digest=crypto.createHash('sha256').update(rawBody).digest('hex');
  const saved=await serviceRest('/rest/v1/integration_webhook_events?on_conflict=organization_id,connection_id,delivery_id',{organization_id:connection.organization_id,connection_id:connectionId,provider_id:providerId,delivery_id:deliveryId,payload_sha256:digest,status:'received'},'POST','resolution=ignore-duplicates,return=representation');
  const accepted=Array.isArray(saved)&&saved.length>0;
- if(accepted)await serviceRest('/rest/v1/integration_activity_logs',{organization_id:connection.organization_id,connection_id:connectionId,provider_id:providerId,action:'webhook_received',outcome:'success',summary:'Verified provider webhook queued for processing.',metadata:{delivery_hash:crypto.createHash('sha256').update(deliveryId).digest('hex')}},'POST','return=minimal');
- res.status(202).json({accepted:true,duplicate:!accepted,queued:accepted});
+ if(accepted)await serviceRest('/rest/v1/integration_activity_logs',{organization_id:connection.organization_id,connection_id:connectionId,provider_id:providerId,action:'webhook_received',outcome:'success',summary:'Provider webhook signature verified and event persisted; worker processing is not enabled.',metadata:{delivery_hash:crypto.createHash('sha256').update(deliveryId).digest('hex')}},'POST','return=minimal');
+ res.status(202).json({accepted:true,duplicate:!accepted,persisted:true,processing:accepted?'awaiting_worker':'duplicate'});
 }));
 export const platformRouter = router;
 
