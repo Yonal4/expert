@@ -282,6 +282,127 @@ begin
   return event_id;
 end $$;
 
+
+create or replace function public.register_document_upload(
+  target_org_id uuid, target_document_id uuid, target_case_id uuid, target_industry text,
+  target_file_name text, target_media_type text, target_byte_size bigint, target_checksum text,
+  target_storage_key text, target_version_id uuid
+) returns uuid language plpgsql security definer set search_path = public, pg_temp as $$
+declare resulting_id uuid;
+begin
+  if auth.uid() is null or not public.has_org_role(target_org_id,array['admin','supervisor','specialist']) then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if target_byte_size < 1 or target_byte_size > 20971520 or
+     target_media_type not in ('application/pdf','image/png','image/jpeg','text/plain','text/csv',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') then
+    raise exception 'file rejected' using errcode='22023';
+  end if;
+  if target_case_id is not null and not exists (
+    select 1 from public.cases c where c.id=target_case_id and c.organization_id=target_org_id
+  ) then raise exception 'case not found' using errcode='22023'; end if;
+  if not exists (select 1 from public.organizations o where o.id=target_org_id and target_industry=any(o.enabled_industries)) then
+    raise exception 'industry disabled' using errcode='22023';
+  end if;
+  insert into public.documents(id,organization_id,case_id,industry,file_name,media_type,byte_size,checksum_sha256,storage_key,uploaded_by)
+  values(target_document_id,target_org_id,target_case_id,target_industry,target_file_name,target_media_type,target_byte_size,target_checksum,target_storage_key,auth.uid())
+  returning id into resulting_id;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,resulting_id,1,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return resulting_id;
+end $$;
+
+create or replace function public.register_document_version(
+  target_org_id uuid, target_document_id uuid, target_version_id uuid, target_file_name text,
+  target_media_type text, target_byte_size bigint, target_checksum text, target_storage_key text
+) returns integer language plpgsql security definer set search_path = public, pg_temp as $$
+declare next_version integer;
+begin
+  if auth.uid() is null or not public.has_org_role(target_org_id,array['admin','supervisor','specialist']) then
+    raise exception 'forbidden' using errcode='42501';
+  end if;
+  if target_byte_size < 1 or target_byte_size > 20971520 or
+     target_media_type not in ('application/pdf','image/png','image/jpeg','text/plain','text/csv',
+       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') then
+    raise exception 'file rejected' using errcode='22023';
+  end if;
+  update public.documents set current_version=current_version+1,storage_key=target_storage_key,
+    file_name=target_file_name,media_type=target_media_type,byte_size=target_byte_size,
+    checksum_sha256=target_checksum,scan_status='pending'
+  where id=target_document_id and organization_id=target_org_id
+  returning current_version into next_version;
+  if next_version is null then raise exception 'document not found' using errcode='22023'; end if;
+  insert into public.document_versions(id,organization_id,document_id,version_number,storage_key,file_name,media_type,byte_size,checksum_sha256,uploaded_by)
+  values(target_version_id,target_org_id,target_document_id,next_version,target_storage_key,target_file_name,target_media_type,target_byte_size,target_checksum,auth.uid());
+  return next_version;
+end $$;
+
+create or replace function public.capture_core_audit_event()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare row_data jsonb; target_org uuid; target_id uuid; actor uuid;
+begin
+  row_data := case when TG_OP='DELETE' then to_jsonb(OLD) else to_jsonb(NEW) end;
+  target_org := nullif(row_data->>'organization_id','')::uuid;
+  if TG_TABLE_NAME='organizations' then target_org := (row_data->>'id')::uuid; end if;
+  if target_org is null then return case when TG_OP='DELETE' then OLD else NEW end; end if;
+  target_id := nullif(row_data->>'id','')::uuid;
+  actor := auth.uid();
+  insert into public.audit_events(organization_id,actor_user_id,action,entity_type,entity_id,metadata)
+  values(target_org,actor,lower(TG_OP),TG_TABLE_NAME,target_id,jsonb_build_object('source','database-trigger'));
+  return case when TG_OP='DELETE' then OLD else NEW end;
+end $$;
+
+create or replace function public.notify_core_assignment()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid; target_org uuid; notice_title text; notice_body text; item_id uuid;
+begin
+  target_user := case when TG_TABLE_NAME='tasks' then NEW.assigned_user_id else NEW.assigned_reviewer_id end;
+  if target_user is null or target_user=auth.uid() then return NEW; end if;
+  target_org := NEW.organization_id;
+  item_id := NEW.id;
+  if TG_TABLE_NAME='tasks' then
+    notice_title := 'Task assigned'; notice_body := NEW.title;
+  else
+    notice_title := 'Review requested'; notice_body := NEW.summary;
+  end if;
+  insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+  values(target_org,target_user,case when TG_TABLE_NAME='tasks' then 'task_assigned' else 'review_requested' end,
+    notice_title,left(notice_body,1000),case when TG_TABLE_NAME='tasks' then 'task' else 'human_review' end,item_id);
+  return NEW;
+end $$;
+
+create trigger organizations_audit after insert or update or delete on public.organizations for each row execute function public.capture_core_audit_event();
+create trigger memberships_audit after insert or update or delete on public.organization_memberships for each row execute function public.capture_core_audit_event();
+create trigger invitations_audit after insert or update or delete on public.organization_invitations for each row execute function public.capture_core_audit_event();
+create trigger cases_audit after insert or update or delete on public.cases for each row execute function public.capture_core_audit_event();
+create trigger tasks_audit after insert or update or delete on public.tasks for each row execute function public.capture_core_audit_event();
+create trigger documents_audit after insert or update or delete on public.documents for each row execute function public.capture_core_audit_event();
+create trigger document_versions_audit after insert or update or delete on public.document_versions for each row execute function public.capture_core_audit_event();
+create trigger reviews_audit after insert or update or delete on public.human_reviews for each row execute function public.capture_core_audit_event();
+create trigger tasks_notify after insert or update of assigned_user_id on public.tasks for each row execute function public.notify_core_assignment();
+create trigger reviews_notify after insert or update of assigned_reviewer_id on public.human_reviews for each row execute function public.notify_core_assignment();
+
+drop trigger if exists invitations_notify on public.organization_invitations;
+create or replace function public.notify_invitation()
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
+declare target_user uuid;
+begin
+  select id into target_user from public.profiles where lower(email)=lower(NEW.email) limit 1;
+  if target_user is not null then
+    insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
+    values(NEW.organization_id,target_user,'organization_invitation','Organization invitation',
+      'You have been invited to join an organization.','invitation',NEW.id);
+  end if;
+  return NEW;
+end $$;
+create trigger invitations_notify after insert on public.organization_invitations for each row execute function public.notify_invitation();
+
+revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) from public,anon,authenticated;
+revoke all on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) from public,anon,authenticated;
+revoke all on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) from public,anon,authenticated;
+grant execute on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) to authenticated;
+grant execute on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) to authenticated;
+
 alter table public.profiles enable row level security;
 alter table public.organizations enable row level security;
 alter table public.organization_memberships enable row level security;
@@ -368,7 +489,7 @@ revoke all on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) 
 grant execute on function public.create_organization(text,text,text,text[]) to authenticated;
 grant execute on function public.create_org_invitation(uuid,text,text,text) to authenticated;
 grant execute on function public.accept_org_invitation(text) to authenticated;
-grant execute on function public.write_audit_event(uuid,text,text,uuid,text,jsonb) to authenticated;
+
 grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) to authenticated;
 
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
