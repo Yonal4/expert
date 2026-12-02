@@ -1,4 +1,13 @@
 begin;
+create table if not exists public.integration_oauth_states(
+ nonce uuid primary key,
+ organization_id uuid not null references public.organizations(id) on delete cascade,
+ user_id uuid not null references auth.users(id) on delete cascade,
+ provider_id text not null,
+ expires_at timestamptz not null,
+ consumed_at timestamptz not null default now()
+);
+create index if not exists integration_oauth_state_expiry_idx on public.integration_oauth_states(expires_at);
 create table if not exists public.integration_connections(
  id uuid primary key default gen_random_uuid(),
  organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -103,6 +112,7 @@ create index if not exists integration_activity_org_idx on public.integration_ac
 create index if not exists integration_webhook_pending_idx on public.integration_webhook_events(status,received_at) where status in ('received','failed');
 create index if not exists integration_external_org_type_idx on public.integration_external_records(organization_id,record_type,observed_at desc);
 
+alter table public.integration_oauth_states enable row level security;
 alter table public.integration_connections enable row level security;
 alter table public.integration_credentials enable row level security;
 alter table public.integration_sync_runs enable row level security;
@@ -110,9 +120,9 @@ alter table public.integration_activity_logs enable row level security;
 alter table public.integration_webhook_events enable row level security;
 alter table public.integration_external_records enable row level security;
 
-revoke all on public.integration_connections,public.integration_credentials,public.integration_sync_runs,public.integration_activity_logs,public.integration_webhook_events,public.integration_external_records from anon,authenticated;
+revoke all on public.integration_oauth_states,public.integration_connections,public.integration_credentials,public.integration_sync_runs,public.integration_activity_logs,public.integration_webhook_events,public.integration_external_records from anon,authenticated;
 grant select on public.integration_connections,public.integration_sync_runs,public.integration_activity_logs,public.integration_external_records to authenticated;
-grant all on public.integration_credentials,public.integration_webhook_events to service_role;
+grant all on public.integration_oauth_states,public.integration_credentials,public.integration_webhook_events to service_role;
 grant select,insert,update,delete on public.integration_connections,public.integration_sync_runs,public.integration_activity_logs,public.integration_external_records to service_role;
 create policy integration_connection_select_member on public.integration_connections for select to authenticated using(public.is_org_member(organization_id));
 create policy integration_sync_select_member on public.integration_sync_runs for select to authenticated using(public.is_org_member(organization_id));
