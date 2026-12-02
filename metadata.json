@@ -1,0 +1,6 @@
+{
+  "name": "EXPERTOS",
+  "description": "AI Expert Workforce Platform — Turn ordinary workers into experts across Global Trade, Insurance Claims, Medical Billing, and Tax & Finance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

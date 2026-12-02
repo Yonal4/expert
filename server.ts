@@ -1,0 +1,49 @@
+import 'dotenv/config';
+import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createServer as createViteServer } from 'vite';
+import { ENV_CONFIG } from './server/config/env';
+import { authRouter } from './server/routes/authRoutes';
+import { orgRouter } from './server/routes/orgRoutes';
+import { workspaceRouter } from './server/routes/workspaceRoutes';
+
+async function startServer() {
+  const app = express();
+
+  app.use(express.json({ limit: '20mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '20mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'expertos-api' });
+  });
+
+  app.use('/api/auth', authRouter);
+  app.use('/api/orgs', orgRouter);
+  app.use('/api', workspaceRouter);
+
+  if (ENV_CONFIG.nodeEnv !== 'production') {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    if (fs.existsSync(distDir)) {
+      app.use(express.static(distDir));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distDir, 'index.html'));
+      });
+    }
+  }
+
+  app.listen(ENV_CONFIG.port, '0.0.0.0', () => {
+    console.log(`EXPERTOS server listening on http://0.0.0.0:${ENV_CONFIG.port}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start EXPERTOS server:', err);
+  process.exit(1);
+});
