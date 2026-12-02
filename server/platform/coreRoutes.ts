@@ -72,7 +72,7 @@ function asyncHandler(fn: (req: Request, res: Response) => Promise<void>) {
 async function supabase(path: string, token: string, init: RequestInit = {}): Promise<unknown> {
   const headers = new Headers(init.headers);
   headers.set('apikey', anonKey());
-  if (token) if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   let response: globalThis.Response;
   try {
@@ -125,6 +125,29 @@ async function organization(ctx: PlatformContext, id: string): Promise<JsonObjec
   const rows = await rest(`organizations?select=*&id=eq.${id}&limit=1`, ctx);
   if (!Array.isArray(rows) || !rows.length) throw new HttpError(404, 'Organization not found.');
   return rows[0] as JsonObject;
+}
+async function ensureProfile(token:string,user:{id:string,email:string,fullName:string}):Promise<PlatformUser>{
+  const rows=await supabase(`/rest/v1/profiles?select=id,email,full_name,title,created_at&id=eq.${user.id}&limit=1`,token);
+  if(Array.isArray(rows)&&rows.length){
+    const row=rows[0] as JsonObject;
+    return {id:user.id,email:String(row.email),fullName:String(row.full_name??''),title:String(row.title??''),createdAt:String(row.created_at)};
+  }
+  await supabase('/rest/v1/profiles',token,{method:'POST',body:JSON.stringify({id:user.id,email:user.email,full_name:user.fullName,title:''}),headers:{Prefer:'return=minimal'}});
+  return {id:user.id,email:user.email,fullName:user.fullName,title:'',createdAt:new Date().toISOString()};
+}
+async function sessionOrganizations(ctx:PlatformContext):Promise<Array<{organization:JsonObject;role:unknown}>>{
+  const rows=await rest(`organization_memberships?select=organization_id,role&user_id=eq.${ctx.user.id}&status=eq.active`,ctx);
+  return Array.isArray(rows)?await Promise.all(rows.map(async item=>{
+    const membership=item as JsonObject;
+    return {organization:await organization(ctx,String(membership.organization_id)),role:membership.role};
+  })):[];
+}
+async function loadSupabaseContext(token:string):Promise<PlatformContext>{
+  const user=bodyObject(await supabase('/auth/v1/user',token));
+  const id=uuid(user.id,'User ID');const userEmail=email(user.email);
+  const metadata=user.user_metadata&&typeof user.user_metadata==='object'?user.user_metadata as JsonObject:{};
+  const fullName=typeof metadata.full_name==='string'?metadata.full_name.slice(0,160):'';
+  return {token,user:await ensureProfile(token,{id,email:userEmail,fullName})};
 }
 const router = Router();
 
