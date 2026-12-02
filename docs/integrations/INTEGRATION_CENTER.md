@@ -8,7 +8,7 @@ The catalog includes Gmail, Google Drive, Google Calendar, Shopify, Slack, Micro
 
 ## Live adapter status
 
-The current production adapter in this repository is Gmail. It uses Google OAuth and the Gmail API to verify the authorized account and retrieve up to five message headers. It does not read message bodies, ingest email into cases, or process attachments. Gmail access is not considered live until the Google OAuth application and required verification are configured and a real customer authorization succeeds.
+The current implemented provider adapter in this repository is Gmail. It uses Google OAuth and the Gmail API to verify the authorized account and retrieve up to five message headers. It does not read message bodies, ingest email into cases, or process attachments. Gmail access is not considered live until the Google OAuth application and required verification are configured and a real customer authorization succeeds.
 
 Google Drive, Google Calendar, Shopify, Slack, Microsoft Outlook, Dropbox, accounting, and logistics are catalog-only at this phase. They have no provider adapter registered, so the UI deliberately disables Connect for those cards. Do not describe those cards as connected or operational.
 
