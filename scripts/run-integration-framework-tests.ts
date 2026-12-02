@@ -1,0 +1,16 @@
+import assert from 'node:assert/strict';
+import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState,opaqueIdempotencyKey} from '../server/integrations/credentialVault';
+import {assertNoConsequentialAction,boundedRetryDelay,ConnectorRegistry,recordIdempotencyKey,retryTransient} from '../server/integrations/connectorFramework';
+import {INTEGRATION_CATALOG,integrationProvider,IntegrationConnectRequestSchema} from '../shared/integrations';
+const key=Buffer.alloc(32,7).toString('base64'),encrypted=encryptIntegrationSecret('synthetic-token',key);
+assert.equal(decryptIntegrationSecret(encrypted,key),'synthetic-token');assert.throws(()=>decryptIntegrationSecret(encrypted,Buffer.alloc(32,8).toString('base64')));
+const now=1_800_000_000,secret='test-only-oauth-secret-that-is-long-enough',state=signOAuthState(JSON.stringify({orgId:'synthetic-org',exp:now+300}),secret);
+assert.equal(JSON.parse(verifyOAuthState(state,secret,now)!).orgId,'synthetic-org');assert.equal(verifyOAuthState(state+'x',secret,now),null);
+assert.equal(verifyOAuthState(signOAuthState(JSON.stringify({exp:now-1}),secret),secret,now),null);
+assert.equal(opaqueIdempotencyKey('x','delivery'),opaqueIdempotencyKey('x','delivery'));assert.notEqual(opaqueIdempotencyKey('x','delivery'),opaqueIdempotencyKey('y','delivery'));
+assert.equal(recordIdempotencyKey('x',' id '),'x:id');assert.equal(boundedRetryDelay(1,'3'),3000);assert.equal(boundedRetryDelay(0,'Thu, 01 Jan 1970 00:00:05 GMT',0),5000);
+assert.throws(()=>assertNoConsequentialAction('tax_submission'));assert.doesNotThrow(()=>assertNoConsequentialAction('tax_submission','synthetic-supervisor'));
+assert.equal(new ConnectorRegistry().list().length,0);assert.equal(INTEGRATION_CATALOG.length>=20,true);assert.equal(integrationProvider('quickbooks-online')?.readiness,'framework_only');
+assert.equal(IntegrationConnectRequestSchema.safeParse({reason:'customer approved access',scopes:['read']}).success,true);assert.equal(IntegrationConnectRequestSchema.safeParse({reason:'ok',extra:true}).success,false);
+let calls=0;const result=await retryTransient(async()=>{calls++;if(calls<3)throw new Error('temporary');return 'ok';},{maxAttempts:3,wait:async()=>{}});
+assert.equal(result,'ok');assert.equal(calls,3);console.log('Integration framework synthetic tests passed.');
