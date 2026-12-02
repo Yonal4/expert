@@ -39,6 +39,7 @@ jobs:
       - run: bun run scripts/run-continuous-improvement-tests.ts
       - run: bun run scripts/run-customer-workflow-tests.ts
       - run: bun run scripts/run-integration-framework-tests.ts
+      - run: bun run scripts/run-shopify-integration-tests.ts
       - name: Prepare Supabase test surface
         run: |
           sudo apt-get update
@@ -60,6 +61,8 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020008_integration_framework.sql
       - name: Apply integration revocation audit migration
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020009_integration_revocation_audit.sql
+      - name: Enforce Shopify store isolation
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020010_shopify_store_isolation.sql
       - name: Verify integration tenant boundaries
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/integration_tenant_isolation.sql
       - name: Verify tenant isolation and task permissions
