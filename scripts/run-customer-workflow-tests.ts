@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {buildIndustryReportHtml} from '../src/services/industryReport';
+import {IndustryIntegrationRegistry} from '../server/integrations/industryIntegrationRegistry';
 
 const report=buildIndustryReportHtml({
  organizationName:'ACME <Operations>',
@@ -17,4 +18,9 @@ assert(report.includes('invoice.pdf')&&report.includes('Total 125.00'),'Report m
 assert(report.includes('Packing list')&&report.includes('Request packing list'),'Report must include missing data and next actions.');
 assert(report.includes('Matches invoice evidence.')&&report.includes('Analyst A'),'Report must include decisions and task ownership.');
 assert(!report.includes('Shipment <review>'),'Untrusted values must not be inserted as HTML.');
-console.log('Customer workflow report checks: ALL PASSED');
+const registry=new IndustryIntegrationRegistry();
+const missing=await registry.list('trade');
+assert.equal(missing[0].state,'not_configured','Unconnected external systems must be reported honestly.');
+registry.register({providerId:'synthetic-test',industry:'trade',capabilities:['trade.shipment_tracking'],healthCheck:async()=>({ok:true,detail:'Synthetic connection verified.'})});
+assert.equal((await registry.list('trade'))[0].state,'connected','Registered adapters must expose their verified health result.');
+console.log('Customer workflow report and integration checks: ALL PASSED');
