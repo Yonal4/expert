@@ -11,6 +11,7 @@ import { ENV_CONFIG } from '../config/env';
 import { INDUSTRY_EXPERT_CONFIGS } from './industryConfigs';
 import { INDUSTRY_MODULES } from '../../shared/industryDomains';
 import { fromContractIndustry } from '../../shared/intelligenceContract';
+import { GeminiProvider, type IntelligenceProvider, type ModelGenerationRequest } from './provider';
 
 export interface IntelligenceDocumentInput {
   id: string;
@@ -241,8 +242,8 @@ function getClient(): GoogleGenAI {
   });
 }
 
-function escapeXmlTagBoundary(raw: string): string {
-  return raw.replace(/<\/untrusted_document>/gi, '&lt;/untrusted_document&gt;');
+function escapeXml(raw: string): string {
+  return raw.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&apos;');
 }
 
 export function buildPipelineUserPrompt(req: SharedIntelligenceRequest): string {
@@ -253,9 +254,9 @@ export function buildPipelineUserPrompt(req: SharedIntelligenceRequest): string 
       ? 'No documents provided.'
       : req.documents
           .map(
-            (doc) => `<untrusted_document id="${doc.id}" name="${doc.fileName}" classification="${doc.classification}">
-${escapeXmlTagBoundary(doc.contentText)}
-${doc.extractedFactsSummary ? `\n[Previously Extracted Fields Summary]\n${escapeXmlTagBoundary(doc.extractedFactsSummary)}` : ''}
+            (doc) => `<untrusted_document id="${escapeXml(doc.id)}" name="${escapeXml(doc.fileName)}" classification="${escapeXml(doc.classification)}">
+${escapeXml(doc.contentText)}
+${doc.extractedFactsSummary ? `\n[Previously Extracted Fields Summary]\n${escapeXml(doc.extractedFactsSummary)}` : ''}
 </untrusted_document>`
           )
           .join('\n\n');
@@ -265,8 +266,8 @@ ${doc.extractedFactsSummary ? `\n[Previously Extracted Fields Summary]\n${escape
       ? 'No approved organization knowledge articles provided for this request.'
       : req.approvedKnowledge
           .map(
-            (kn) => `<approved_knowledge id="${kn.id}" title="${kn.title}" jurisdiction="${kn.jurisdiction}" source="${kn.sourceReference}">
-${kn.content}
+            (kn) => `<approved_knowledge id="${escapeXml(kn.id)}" title="${escapeXml(kn.title)}" jurisdiction="${escapeXml(kn.jurisdiction)}" source="${escapeXml(kn.sourceReference)}">
+${escapeXml(kn.content)}
 </approved_knowledge>`
           )
           .join('\n\n');
@@ -395,7 +396,8 @@ export function enforceIntelligenceGuardrails(
     evidence: Array.isArray(raw.evidence) ? raw.evidence : [],
     recommended_actions: Array.isArray(raw.recommended_actions) ? raw.recommended_actions : [],
     confidence,
-    human_review_required: humanReviewRequired,
+    human_review_required: true,
+    human_decisions: [],
     escalation_reason: escalationReason,
   };
 
@@ -403,14 +405,14 @@ export function enforceIntelligenceGuardrails(
 }
 
 async function generateWithRetry(
-  ai: GoogleGenAI,
-  params: Parameters<GoogleGenAI['models']['generateContent']>[0],
+  ai: IntelligenceProvider,
+  params: ModelGenerationRequest,
   maxAttempts = 3
 ) {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await ai.models.generateContent(params);
+      return await ai.generateContent(params);
     } catch (err) {
       lastError = err;
       const status = (err as { status?: number; statusCode?: number }).status ??
@@ -436,18 +438,24 @@ export async function runSharedIntelligencePipeline(
   contractValidation: ReturnType<typeof validateCommonIntelligenceContract>;
   injectionHits: Array<{ documentName: string; matchedPattern: string }>;
 }> {
-  const ai = getClient();
+  const startedAt=Date.now();
+  const providerName=(process.env.AI_PROVIDER||'gemini').trim().toLowerCase();
+  if(providerName!=='gemini')throw new Error(`AI provider "${providerName}" is not configured.`);
+  const ai: IntelligenceProvider=new GeminiProvider(getClient());
   const config = INDUSTRY_EXPERT_CONFIGS[req.industry];
   const injectionHits = detectPromptInjectionInDocuments(req.documents);
   const prompt = buildPipelineUserPrompt(req);
 
+  const model=resolveGeminiModel(req.industry);
+  const mediaParts=req.documents.filter(d=>d.media).map(doc=>({inlineData:{mimeType:doc.media!.mimeType,data:doc.media!.dataBase64}}));
   const response = await generateWithRetry(ai, {
-    model: config.recommendedModel,
-    contents: prompt,
+    model,
+    contents: [{role:'user',parts:[{text:prompt},...mediaParts]}],
     config: {
       systemInstruction: config.systemPrompt + '\n\nDOMAIN SAFETY REQUIREMENTS:\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].aiInstruction + '\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].jurisdictionRule + '\nIf jurisdiction is null or UNSPECIFIED, do not give jurisdiction-specific rules or recommendations; state that they cannot be determined from the provided context. All industry analysis is advisory and requires a human reviewer.',
       responseMimeType: 'application/json',
       responseSchema: COMMON_OUTPUT_RESPONSE_SCHEMA,
+      abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
       thinkingConfig: {
         thinkingLevel:
           config.thinkingLevel === 'HIGH' ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
@@ -456,13 +464,25 @@ export async function runSharedIntelligencePipeline(
   });
 
   const rawText = (response.text || '{}').trim();
-  const parsed = JSON.parse(rawText) as Partial<CommonIntelligenceResponse>;
+  let decoded:unknown;try{decoded=JSON.parse(rawText);}catch{throw new Error('Gemini returned malformed JSON.');}
+  const parsedResult=industryOutputSchema(req.industry).safeParse(decoded);
+  if(!parsedResult.success)throw new Error('Gemini response did not match the strict industry output schema.');
+  const parsed=parsedResult.data as Partial<CommonIntelligenceResponse>;
+  const citationsValid=verifyCitations(parsed,req);
   const output = enforceIntelligenceGuardrails(parsed, req, injectionHits);
+  if(!citationsValid){output.extracted_fields=[];output.evidence=[];output.findings=[];output.recommended_actions=[];
+    output.missing_information=[...output.missing_information,'Source citations could not be verified against the attached documents.'];
+    output.summary='I cannot determine this from the provided evidence because the source citations could not be verified.';
+    output.status='cannot_determine';output.confidence='low';output.human_review_required=true;
+    output.escalation_reason='Source references require verification by an authorized reviewer.';}
   const contractValidation = validateCommonIntelligenceContract(output);
 
   return {
     output,
-    modelUsed: config.recommendedModel,
+    modelUsed: model,
+    provider: ai.name,
+    usage: {inputTokens:response.usageMetadata?.promptTokenCount??0,outputTokens:response.usageMetadata?.candidatesTokenCount??0,totalTokens:response.usageMetadata?.totalTokenCount??0},
+    latencyMs:Date.now()-startedAt,
     contractValidation,
     injectionHits,
   };
