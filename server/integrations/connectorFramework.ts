@@ -17,7 +17,8 @@ export interface ConnectorAdapter {
  refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal;providerData?:Record<string,string>}):Promise<OAuthTokens>;
  getAccount?(tokens:OAuthTokens,providerData?:Record<string,string>):Promise<{accountId:string;email?:string}>;
  listResources?(tokens:OAuthTokens,providerData?:Record<string,string>):Promise<Array<Record<string,unknown>>>;
- verifyCallback?(input:{query:Record<string,string|string[]|undefined>;providerData?:Record<string,string>}):void;\n revoke(input:OAuthTokens,providerData?:Record<string,string>):Promise<void|boolean>;
+ verifyCallback?(input:{query:Record<string,string|string[]|undefined>;providerData?:Record<string,string>}):void;
+ revoke(input:OAuthTokens,providerData?:Record<string,string>):Promise<void|boolean>;
  verifyWebhook(input:{headers:Record<string,string|undefined>;body:Buffer}):Promise<{deliveryId:string}>;
  normalizeRecord(input:{organizationId:string;record:unknown}):NormalizedExternalRecord;
  sync(input:{organizationId:string;connectionId:string;cursor?:string;tokens?:OAuthTokens;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>;
