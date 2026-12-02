@@ -81,22 +81,22 @@ export function enforceIndustryOutputBoundary<T extends Record<string,unknown>>(
   if(!blocked.test(value))return value;
   changed=true;return safeNote;
  };
- const next={...output};
- next.summary=cleanText(next.summary) as T[keyof T];
- next.escalation_reason=cleanText(next.escalation_reason) as T[keyof T];
- if(Array.isArray(next.recommended_actions))next.recommended_actions=next.recommended_actions.map(cleanText).filter((value,index,array)=>typeof value==='string'&&array.indexOf(value)===index) as T[keyof T];
+ const next:Record<string,unknown>={...output};
+ next.summary=cleanText(next.summary);
+ next.escalation_reason=cleanText(next.escalation_reason);
+ if(Array.isArray(next.recommended_actions))next.recommended_actions=next.recommended_actions.map(cleanText).filter((value,index,array)=>typeof value==='string'&&array.indexOf(value)===index);
  if(Array.isArray(next.findings))next.findings=next.findings.map(item=>{
   if(!item||typeof item!=='object')return item;
   const finding={...(item as Record<string,unknown>)};
   finding.description=cleanText(finding.description);
   finding.recommended_next_step=cleanText(finding.recommended_next_step);
   return finding;
- }) as T[keyof T];
+ });
  if(changed){
-  next.human_review_required=true as T[keyof T];
-  next.status='escalated' as T[keyof T];
-  next.escalation_reason=safeNote as T[keyof T];
-  next.recommended_actions=[safeNote] as T[keyof T];
+  next.human_review_required=true;
+  next.status='escalated';
+  next.escalation_reason=safeNote;
+  next.recommended_actions=[safeNote];
  }
- return next;
+ return next as T;
 }
