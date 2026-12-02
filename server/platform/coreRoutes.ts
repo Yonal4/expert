@@ -444,6 +444,18 @@ router.get('/organizations/:orgId/documents/:documentId/access',authRequired,han
   res.json({url:path.startsWith('/')?`${supabaseUrl()}${path}`:path,expiresInSeconds:60});
 }));
 function storagePath(key:string):string{return key.split('/').map(encodeURIComponent).join('/');}
+async function documentMediaForGemini(ctx:PlatformContext,key:string,mimeType:string):Promise<{mimeType:string;dataBase64:string;pageCount?:number}>{
+  if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(mimeType))throw new HttpError(415,'Gemini document understanding supports PDF, JPEG, PNG, and WebP source files.');
+  let response:globalThis.Response;
+  try{response=await fetch(`${supabaseUrl()}/storage/v1/object/authenticated/expertos-documents/${storagePath(key)}`,{
+    headers:{apikey:anonKey(),Authorization:`Bearer ${ctx.token}`},signal:AbortSignal.timeout(20000)
+  });}catch{throw new HttpError(503,'Private document storage is temporarily unavailable.');}
+  if(!response.ok)throw new HttpError(423,'The scanned source document could not be read from private storage.');
+  const bytes=new Uint8Array(await response.arrayBuffer());if(bytes.byteLength>14*1024*1024)throw new HttpError(413,'PDF or image is too large for inline Gemini analysis.');
+  let pageCount:number|undefined;
+  if(mimeType==='application/pdf'){const header=new TextDecoder('latin1').decode(bytes.subarray(0,Math.min(bytes.length,2*1024*1024)));const match=header.match(/\\/Type\\s*\\/Pages\\b[\\s\\S]{0,512}?\\/Count\\s+(\\d+)/);if(match)pageCount=Number(match[1]);}
+  return{mimeType,dataBase64:Buffer.from(bytes).toString('base64'),...(pageCount?{pageCount}:{})};
+}
 async function storageUpload(ctx:PlatformContext,key:string,mime:string,data:Buffer):Promise<void>{
   const uploadBody=new Uint8Array(data.byteLength);
   uploadBody.set(data);
@@ -600,18 +612,20 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
   const taskType=oneOf(b.taskType,'Workflow',INDUSTRY_MODULES[industry].workflowTypes);
   if(!Array.isArray(b.documents)||b.documents.length<1||b.documents.length>12)throw new HttpError(400,'Attach one to twelve clean source documents to analyze.');
   let total=0;
-  const documents: Array<{id:string;fileName:string;classification:string;contentText:string;extractedFactsSummary?:string}>=[];
+  const documents: Array<{id:string;fileName:string;classification:string;contentText:string;extractedFactsSummary?:string;media?:{mimeType:string;dataBase64:string;pageCount?:number}}>=[];
   const ruleDocs:IndustrySourceDocument[]=[];
   for(const item of b.documents){
     const d=bodyObject(item),documentId=uuid(d.documentId,'Document ID');
-    const contentText=text(d.contentText,'Source text',1,20000);total+=contentText.length;
+    const contentText=typeof d.contentText==='string'?text(d.contentText,'Source text',0,20000):'';total+=contentText.length;
     if(total>50000)throw new HttpError(413,'Combined source text exceeds the analysis limit.');
     const classification=oneOf(d.classification,'Document type',INDUSTRY_MODULES[industry].documentTypes);
-    const rows=await rest('documents?select=id,file_name,scan_status&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
+    const rows=await rest('documents?select=id,file_name,scan_status,storage_key,media_type&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&id=eq.'+documentId+'&limit=1',ctx);
     if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Source document is not attached to this case.');
     const source=rows[0] as JsonObject;if(source.scan_status!=='clean')throw new HttpError(423,'Every analysis source must have a successful security scan.');
-    const fileName=String(source.file_name);
-    documents.push({id:documentId,fileName,classification,contentText});
+    const fileName=String(source.file_name),mediaType=String(source.media_type);
+    const media=/^(application\\/pdf|image\\/(jpeg|png|webp))$/i.test(mediaType)?await documentMediaForGemini(ctx,String(source.storage_key),mediaType):undefined;
+    if(!contentText&&!media)throw new HttpError(400,'Provide verified source text or attach a supported PDF/image source.');
+    documents.push({id:documentId,fileName,classification,contentText,media});
     const submittedFacts=Array.isArray(d.facts)?d.facts.slice(0,50):[];
     const facts=submittedFacts.map(f=>{
       const fact=bodyObject(f),evidenceText=text(fact.evidenceText,'Fact evidence',1,500);
