@@ -33,7 +33,9 @@ class PlatformApi {
   }
 
   async signup(input:{fullName:string;email:string;password:string}){
-    return this.request<{token?:string;verificationRequired?:boolean}>('/auth/signup',{method:'POST',body:JSON.stringify(input)});
+    const result=await this.request<{token?:string;verificationRequired?:boolean}>('/auth/signup',{method:'POST',body:JSON.stringify(input)});
+    if(result.token)this.setToken(result.token);
+    return result;
   }
   async login(input:{email:string;password:string}){
     const result=await this.request<{token:string}>('/auth/login',{method:'POST',body:JSON.stringify(input)});
