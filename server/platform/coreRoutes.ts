@@ -276,11 +276,11 @@ router.get('/organizations/:orgId/workspaces', authRequired, handle(async (req, 
   res.json({ workspaces: enabled.map(industry => ({ industry, enabled: true, href: `/workspace/${industry}` })) });
 }));
 router.get('/organizations/:orgId/integrations',authRequired,handle(async(req,res,ctx)=>{
- const org=orgId(req);await loadMembership(ctx,org);
+ const org=orgId(req),role=await loadMembership(ctx,org);
  const [connections,syncRuns,activity]=await Promise.all([
   rest('integration_connections?select=id,provider_id,status,granted_scopes,connected_at,last_sync_at,last_successful_sync_at,last_error_code,last_error_at,external_account_ref&organization_id=eq.'+org+'&order=updated_at.desc&limit=100',ctx),
-  rest('integration_sync_runs?select=id,provider_id,status,started_at,finished_at,records_seen,records_created,records_updated,records_skipped,error_code,error_summary&organization_id=eq.'+org+'&order=started_at.desc&limit=100',ctx),
-  rest('integration_activity_logs?select=id,provider_id,action,outcome,summary,metadata,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=50',ctx)
+  rest('integration_sync_runs?select=id,provider_id,status,started_at,finished_at,records_seen,records_created,records_updated,records_skipped,error_code&organization_id=eq.'+org+'&order=started_at.desc&limit=100',ctx),
+  (role==='admin'||role==='supervisor'?rest('integration_activity_logs?select=id,provider_id,action,outcome,summary,metadata,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=50',ctx):Promise.resolve([]))
  ]);
  const byProvider=new Map<string,JsonObject>();if(Array.isArray(connections))for(const row of connections as JsonObject[])byProvider.set(String(row.provider_id),row);
  const latestSync=new Map<string,JsonObject>();if(Array.isArray(syncRuns))for(const row of syncRuns as JsonObject[])if(!latestSync.has(String(row.provider_id)))latestSync.set(String(row.provider_id),row);
@@ -299,7 +299,7 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,codeVerifier,exp:expiresAt});
  const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes,codeVerifier});
  await serviceRest('/rest/v1/integration_oauth_states',{nonce,organization_id:org,user_id:ctx.user.id,provider_id:providerId,expires_at:new Date(expiresAt*1000).toISOString()},'POST','return=minimal');
- await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes,reason:parsed.data.reason}},'POST','return=minimal');
+ await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes}},'POST','return=minimal');
  res.json({authorizationUrl,status:'authorization_required',providerId,requestedScopes:scopes});
 }));
 router.get('/integrations/oauth/callback/:providerId',asyncHandler(async(req,res)=>{
