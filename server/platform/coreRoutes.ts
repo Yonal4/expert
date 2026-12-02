@@ -401,6 +401,7 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
    if(!Array.isArray(consumed)||!consumed.length)throw new HttpError(409,'OAuth state was already used or expired.');
    const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
    if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'Authorizing user no longer has organization access.');
+   if(providerId==='shopify'){const shop=normalizeShopifyDomain(String(providerData.shop??''));const existingShopConnections=await serviceRest('/rest/v1/integration_connections?select=organization_id&provider_id=eq.shopify&external_account_ref=eq.'+encodeURIComponent(shop)+'&status=in.(connected,degraded,reauthorization_required)');if(Array.isArray(existingShopConnections)&&existingShopConnections.some(row=>String((row as JsonObject).organization_id)!==org))throw new HttpError(409,'This Shopify store is already connected to another EXPERTOS organization. Disconnect it there before connecting it here.');}
    const requested=payload.scopes as string[],exchanged=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined,requestedScopes:requested,providerData}));
    const priorConnections=await serviceRest('/rest/v1/integration_connections?select=id&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1');
    let priorRefresh:string|undefined;
