@@ -8,6 +8,7 @@ import { authRouter } from './server/routes/authRoutes';
 import { orgRouter } from './server/routes/orgRoutes';
 import { workspaceRouter } from './server/routes/workspaceRoutes';
 import { createInMemoryRateLimiter } from './server/middleware/rateLimit';
+import { platformErrorHandler, platformRouter } from './server/platform/coreRoutes';
 
 async function startServer() {
   const app = express();
@@ -20,6 +21,10 @@ async function startServer() {
   });
 
   app.use('/api/auth', createInMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 }));
+  app.use('/api/v1/auth', createInMemoryRateLimiter({ windowMs: 15 * 60 * 1000, max: 30 }));
+  app.use('/api/v1', platformRouter);
+  app.use('/api/v1', platformErrorHandler);
+
   app.use('/api/auth', authRouter);
   app.use('/api/orgs', orgRouter);
   app.use('/api', workspaceRouter);
