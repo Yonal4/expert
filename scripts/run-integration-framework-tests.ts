@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState,opaqueIdempotencyKey} from '../server/integrations/credentialVault';
-import {assertNoConsequentialAction,boundedRetryDelay,ConnectorRegistry,recordIdempotencyKey,retryTransient} from '../server/integrations/connectorFramework';
+import {assertNoConsequentialAction,boundedRetryDelay,ConnectorRegistry,recordIdempotencyKey,retryTransient,OAuthTokensSchema,NormalizedExternalRecordSchema,freshOAuthTokens,type ConnectorAdapter} from '../server/integrations/connectorFramework';
 import {INTEGRATION_CATALOG,integrationProvider,IntegrationConnectRequestSchema} from '../shared/integrations';
 const key=Buffer.alloc(32,7).toString('base64'),encrypted=encryptIntegrationSecret('synthetic-token',key);
 assert.equal(decryptIntegrationSecret(encrypted,key),'synthetic-token');assert.throws(()=>decryptIntegrationSecret(encrypted,Buffer.alloc(32,8).toString('base64')));
@@ -12,5 +12,15 @@ assert.equal(recordIdempotencyKey('x',' id '),'x:id');assert.equal(boundedRetryD
 assert.throws(()=>assertNoConsequentialAction('tax_submission'));assert.doesNotThrow(()=>assertNoConsequentialAction('tax_submission','synthetic-supervisor'));
 assert.equal(new ConnectorRegistry().list().length,0);assert.equal(INTEGRATION_CATALOG.length>=20,true);assert.equal(integrationProvider('quickbooks-online')?.readiness,'framework_only');
 assert.equal(IntegrationConnectRequestSchema.safeParse({reason:'customer approved access',scopes:['read']}).success,true);assert.equal(IntegrationConnectRequestSchema.safeParse({reason:'ok',extra:true}).success,false);
-let calls=0;const result=await retryTransient(async()=>{calls++;if(calls<3)throw new Error('temporary');return 'ok';},{maxAttempts:3,wait:async()=>{}});
-assert.equal(result,'ok');assert.equal(calls,3);console.log('Integration framework synthetic tests passed.');
+let calls=0;const result=await retryTransient(async()=>{calls++;if(calls<3)throw {status:503};return 'ok';},{maxAttempts:3,wait:async()=>{}});
+assert.equal(result,'ok');assert.equal(calls,3);
+assert.equal(OAuthTokensSchema.safeParse({accessToken:'synthetic',scopes:['read'],unexpected:'secret'}).success,false);
+assert.equal(NormalizedExternalRecordSchema.safeParse({organizationId:'not-a-uuid',providerId:'p',externalId:'x',recordType:'invoice',sourceMetadata:{},payload:{}}).success,false);
+let refreshCalls=0,persistCalls=0;
+const adapter={refreshTokens:async()=>{refreshCalls++;await new Promise(resolve=>setTimeout(resolve,5));return {accessToken:'new-token',refreshToken:'new-refresh',expiresAt:new Date(Date.now()+3600000).toISOString(),scopes:['read']};}} as unknown as ConnectorAdapter;
+const expired={accessToken:'old-token',refreshToken:'old-refresh',expiresAt:new Date(0).toISOString(),scopes:['read']};
+const persist=async()=>{persistCalls++;};
+const refreshed=await Promise.all([freshOAuthTokens({tenantConnectionKey:'org-a:conn-a',tokens:expired,adapter,persist}),freshOAuthTokens({tenantConnectionKey:'org-a:conn-a',tokens:expired,adapter,persist})]);
+assert.equal(refreshed[0].accessToken,'new-token');assert.equal(refreshed[1].accessToken,'new-token');assert.equal(refreshCalls,1);assert.equal(persistCalls,1);
+let aborted=false;await assert.rejects(()=>retryTransient(signal=>new Promise((_resolve,reject)=>{signal.addEventListener('abort',()=>{aborted=true;reject(new Error('aborted'));});}),{maxAttempts:1,timeoutMs:5}),/aborted/);assert.equal(aborted,true);
+console.log('Integration framework synthetic tests passed.');
