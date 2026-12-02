@@ -8,6 +8,7 @@ import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngin
 import {INTEGRATION_CATALOG,IntegrationConnectRequestSchema,integrationProvider} from '../../shared/integrations';
 import {connectorRegistry,OAuthTokensSchema,freshOAuthTokens} from '../integrations/connectorFramework';
 import {GoogleGmailAdapter} from '../integrations/googleGmailAdapter';
+import {GoogleWorkspaceAdapter} from '../integrations/googleWorkspaceAdapter';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState} from '../integrations/credentialVault';
 import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
@@ -31,6 +32,15 @@ function supabaseUrl(): string { return env('SUPABASE_URL'); }
 function anonKey(): string { return env('SUPABASE_ANON_KEY'); }
 function secret(name:string):string { const value=process.env[name]?.trim();if(!value)throw new HttpError(503,`Platform service is not configured (${name}).`);return value; }
 function serviceRoleKey(): string { return secret('SUPABASE_SERVICE_ROLE_KEY'); }
+function integrationOAuthRedirectUri(providerId:string):string{
+ const configured=new URL(env('INTEGRATIONS_OAUTH_REDIRECT_URI'));
+ const callback='/api/v1/integrations/oauth/callback',index=configured.pathname.lastIndexOf(callback);
+ if(index<0)return configured.toString();
+ const prefix=configured.pathname.slice(0,index+callback.length),suffix=configured.pathname.slice(prefix.length);
+ if(!suffix||/^\\/[a-z0-9-]+$/.test(suffix))configured.pathname=prefix+'/'+providerId;
+ return configured.toString();
+}
+
 function scanWebhookSecret(): string { return secret('DOCUMENT_SCAN_WEBHOOK_SECRET'); }
 function validateUploadSignature(mime:string,bytes:Buffer):void {
  const ascii=bytes.toString('latin1',0,Math.min(bytes.length,8));
@@ -186,6 +196,8 @@ async function loadSupabaseContext(token:string):Promise<PlatformContext>{
 }
 const googleGmailAdapter=new GoogleGmailAdapter();
 connectorRegistry.register(googleGmailAdapter);
+const googleDriveAdapter=new GoogleWorkspaceAdapter('google-drive');connectorRegistry.register(googleDriveAdapter);
+const googleCalendarAdapter=new GoogleWorkspaceAdapter('google-calendar');connectorRegistry.register(googleCalendarAdapter);
 const router = Router();
 
 const authRequired = asyncHandler(async (req, _res) => {
@@ -287,7 +299,7 @@ router.get('/organizations/:orgId/integrations',authRequired,handle(async(req,re
  ]);
  const byProvider=new Map<string,JsonObject>();if(Array.isArray(connections))for(const row of connections as JsonObject[])byProvider.set(String(row.provider_id),row);
  const latestSync=new Map<string,JsonObject>();if(Array.isArray(syncRuns))for(const row of syncRuns as JsonObject[])if(!latestSync.has(String(row.provider_id)))latestSync.set(String(row.provider_id),row);
- const integrations=INTEGRATION_CATALOG.map(provider=>{const connection=byProvider.get(provider.id),sync=latestSync.get(provider.id),adapter=connectorRegistry.get(provider.id);return {...provider,state:connection?.status??'not_connected',connectionId:connection?.id??null,grantedScopes:connection?.granted_scopes??[],connectedAt:connection?.connected_at??null,lastSyncAt:connection?.last_sync_at??null,lastSuccessfulSyncAt:connection?.last_successful_sync_at??null,lastErrorCode:connection?.last_error_code??null,lastErrorAt:connection?.last_error_at??null,lastSync:sync??null,externalAccountRef:connection?.external_account_ref??null,adapterEnabled:Boolean(adapter),adapterConfigured:adapter?.isConfigured?adapter.isConfigured():Boolean(adapter),accountVerificationEnabled:Boolean(adapter?.getAccount),connectedByMe:connection?.connected_by===ctx.user.id};});
+ const integrations=INTEGRATION_CATALOG.map(provider=>{const connection=byProvider.get(provider.id),sync=latestSync.get(provider.id),adapter=connectorRegistry.get(provider.id);return {...provider,state:connection?.status??'not_connected',connectionId:connection?.id??null,grantedScopes:connection?.granted_scopes??[],connectedAt:connection?.connected_at??null,lastSyncAt:connection?.last_sync_at??null,lastSuccessfulSyncAt:connection?.last_successful_sync_at??null,lastErrorCode:connection?.last_error_code??null,lastErrorAt:connection?.last_error_at??null,lastSync:sync??null,externalAccountRef:connection?.external_account_ref??null,adapterEnabled:Boolean(adapter),adapterConfigured:adapter?.isConfigured?adapter.isConfigured():Boolean(adapter),accountVerificationEnabled:Boolean(adapter?.getAccount),resourcePreviewEnabled:Boolean(adapter?.listResources),connectedByMe:connection?.connected_by===ctx.user.id};});
  res.json({integrations,connections:Array.isArray(connections)?connections:[],activity:Array.isArray(activity)?activity:[]});
 }));
 router.post('/organizations/:orgId/integrations/:providerId/connect',authRequired,handle(async(req,res,ctx)=>{
@@ -296,7 +308,7 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  const parsed=IntegrationConnectRequestSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Provide a valid access reason and requested scopes.');
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'This provider is listed, but its provider adapter is not installed.');
  if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,'This provider needs server OAuth credentials before it can be connected.');
- const redirectUri=env('INTEGRATIONS_OAUTH_REDIRECT_URI'),stateSecret=env('INTEGRATION_OAUTH_STATE_SECRET');
+ const redirectUri=integrationOAuthRedirectUri(providerId),stateSecret=env('INTEGRATION_OAUTH_STATE_SECRET');
  const scopes=parsed.data.scopes.length?parsed.data.scopes:[...adapter.requiredScopes];
  if(scopes.some(scope=>!adapter.allowedScopes.includes(scope))||adapter.requiredScopes.some(scope=>!scopes.includes(scope)))throw new HttpError(400,'Requested permissions exceed or omit the provider adapter scope policy.');
  let forceConsent=false;
