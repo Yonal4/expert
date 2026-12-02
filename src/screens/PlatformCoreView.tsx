@@ -181,7 +181,7 @@ export function PlatformCoreView(){
      </div></section>
     </div>
    </div>}
-   {industries.includes(tab as Industry)&&<IndustryWorkspace orgId={orgId} industry={tab as Industry} role={role} cases={records.cases??[]}/>}
+   {industries.includes(tab as Industry)&&<IndustryWorkspace orgId={orgId} orgName={String(org.name)} industry={tab as Industry} role={role} cases={records.cases??[]}/>}
    {tab==='cases'&&<section className="pc-card"><h2>Organization cases</h2>
     {role!=='operator'&&<form className="pc-inline" onSubmit={e=>{e.preventDefault();void action(()=>platformApi.createCase(orgId,{title:caseTitle,industry:caseIndustry,workflowType:'intake',priority:'medium'}),'Case created.').then(()=>setCaseTitle(''));}}><input placeholder="Case title" required value={caseTitle} onChange={e=>setCaseTitle(e.target.value)}/><select value={caseIndustry} onChange={e=>setCaseIndustry(e.target.value as Industry)}>{org.enabledIndustries.map((i:Industry)=><option key={i} value={i}>{titles[i]}</option>)}</select><button className="pc-primary">Create case</button></form>}
     <CaseTable rows={records.cases??[]}/>
