@@ -538,12 +538,14 @@ router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequir
   const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
   const caseId=uuid(req.params.caseId,'Case ID');await loadMembership(ctx,org);await industryCase(ctx,org,caseId,industry);
   const table=industryTables[industry];
-  const [workflow,runs,documents]=await Promise.all([
+  const [workflow,runs,documents,sharedTasks,reviews]=await Promise.all([
     rest(table+'?select=*&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&limit=1',ctx),
     rest('industry_ai_runs?select=id,industry,task_type,jurisdiction,source_document_ids,knowledge_source_ids,model_name,contract_version,output,status,human_review_required,actor_user_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=20',ctx),
-    rest('documents?select=id,file_name,media_type,scan_status,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx)
+    rest('documents?select=id,file_name,media_type,scan_status,current_version,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&industry=eq.'+industry+'&order=created_at.desc&limit=100',ctx),
+    rest('tasks?select=id,title,status,priority,requires_human_approval,case_id,created_at&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=created_at.desc&limit=100',ctx),
+    rest('human_reviews?select=id,summary,status,requested_at,reviewed_at,evidence&organization_id=eq.'+org+'&case_id=eq.'+caseId+'&order=requested_at.desc&limit=100',ctx)
   ]);
-  res.json({workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,module:INDUSTRY_MODULES[industry]});
+  res.json({workflow:Array.isArray(workflow)?workflow[0]??null:null,runs,documents,sharedTasks,reviews,module:INDUSTRY_MODULES[industry]});
 }));
 router.put('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req),industry=oneOf(req.params.industry,'Industry',['trade','claims','medical','finance'] as const) as IndustryId;
