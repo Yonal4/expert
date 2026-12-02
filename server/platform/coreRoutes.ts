@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
-import { INDUSTRY_MODULES, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../../shared/industryDomains';
+import { INDUSTRY_MODULES, enforceIndustryOutputBoundary, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../../shared/industryDomains';
 import type { IndustryId } from '../../shared/types';
 import { toContractIndustry } from '../../shared/intelligenceContract';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
@@ -616,9 +616,9 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     ruleDocs.push({id:documentId,fileName,classification,scanStatus:'clean',facts});
   }
   const knowledgeRows=jurisdiction.toUpperCase()==='UNSPECIFIED'?[]:await rest(
-    'approved_knowledge_sources?select=id,title,jurisdiction,source_reference,content&organization_id=eq.'+org+'&industry=eq.'+industry+'&jurisdiction=eq.'+encodeURIComponent(jurisdiction)+'&status=eq.approved&limit=50',ctx);
+    'approved_knowledge_sources?select=id,title,jurisdiction,source_reference,content&organization_id=eq.'+org+'&industry=eq.'+industry+'&jurisdiction=eq.'+encodeURIComponent(jurisdiction)+'&status=eq.approved&limit=12',ctx);
   const approvedKnowledge=Array.isArray(knowledgeRows)?knowledgeRows.map(value=>{
-    const row=value as JsonObject;return{id:String(row.id),title:String(row.title),jurisdiction:String(row.jurisdiction),sourceReference:String(row.source_reference),content:String(row.content)};
+    const row=value as JsonObject;return{id:String(row.id),title:String(row.title),jurisdiction:String(row.jurisdiction),sourceReference:String(row.source_reference),content:String(row.content).slice(0,4000)};
   }):[];
   const checks=runIndustryRules(industry,ruleDocs);
   let result: Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
@@ -628,8 +628,8 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     documents,approvedKnowledge,
     deterministicValidations:checks.map(x=>({ruleId:x.ruleId,ruleTitle:x.title,severity:x.severity,message:x.message}))
   }); } catch { throw new HttpError(503,'Industry AI service is unavailable or its response could not be validated.'); }
-  const output={...result.output,human_review_required:true,
-    escalation_reason:result.output.escalation_reason??'Industry AI suggestions require review by an authorized employee.'};
+  const output=enforceIndustryOutputBoundary(industry,{...result.output,human_review_required:true,
+    escalation_reason:result.output.escalation_reason??'Industry AI suggestions require review by an authorized employee.'});
   if(!result.contractValidation.valid)throw new HttpError(502,'AI output did not meet the required response contract.');
   const runRows=await rest('industry_ai_runs?select=id,created_at,status',ctx,'POST',{
     organization_id:org,case_id:caseId,industry,task_type:taskType,jurisdiction,source_document_ids:documents.map(d=>d.id),
