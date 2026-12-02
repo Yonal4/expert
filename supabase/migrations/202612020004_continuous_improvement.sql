@@ -132,6 +132,10 @@ alter table public.improvement_prompt_versions enable row level security;
 alter table public.improvement_evaluation_runs enable row level security;
 alter table public.improvement_release_approvals enable row level security;
 
+grant select on public.improvement_feedback,public.improvement_evaluation_cases,public.improvement_prompt_versions,public.improvement_evaluation_runs,public.improvement_release_approvals to authenticated;
+grant insert on public.improvement_feedback,public.improvement_evaluation_runs to authenticated;
+grant insert,update on public.improvement_prompt_versions to authenticated;
+
 create policy improvement_feedback_member_read on public.improvement_feedback for select to authenticated
 using(public.is_org_member(organization_id));
 create policy improvement_feedback_staff_insert on public.improvement_feedback for insert to authenticated
