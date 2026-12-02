@@ -22,6 +22,11 @@ values
  ('20000000-0000-4000-8000-000000000001',current_setting('test.org_a')::uuid,'A-1','Tenant A case','trade','review','10000000-0000-4000-8000-000000000001'),
  ('20000000-0000-4000-8000-000000000002',current_setting('test.org_b')::uuid,'B-1','Tenant B case','claims','review','10000000-0000-4000-8000-000000000002');
 
+insert into public.trade_shipments(organization_id,case_id,jurisdiction,shipment_reference,updated_by)
+values(current_setting('test.org_b')::uuid,'20000000-0000-4000-8000-000000000002','GB','TENANT-B-SHIPMENT','10000000-0000-4000-8000-000000000002');
+insert into public.insurance_claim_workflows(organization_id,case_id,jurisdiction,claim_number,updated_by)
+values(current_setting('test.org_b')::uuid,'20000000-0000-4000-8000-000000000002','GB','TENANT-B-CLAIM','10000000-0000-4000-8000-000000000002');
+
 insert into public.tasks(id,organization_id,case_id,title,assigned_user_id,created_by)
 values('30000000-0000-4000-8000-000000000001',current_setting('test.org_a')::uuid,
  '20000000-0000-4000-8000-000000000001','Assigned operator task',
@@ -49,6 +54,8 @@ begin
     raise exception 'tenant A read tenant B case';
   end if;
   if (select count(*) from public.documents) <> 0 then raise exception 'tenant A read tenant B document'; end if;
+  if (select count(*) from public.trade_shipments) <> 0 then raise exception 'tenant A read tenant B trade shipment'; end if;
+  if (select count(*) from public.insurance_claim_workflows) <> 0 then raise exception 'tenant A read tenant B insurance workflow'; end if;
   if (select count(*) from storage.objects where bucket_id='expertos-documents') <> 0 then
     raise exception 'tenant A read tenant B storage object';
   end if;
@@ -58,6 +65,23 @@ begin
     raise exception 'cross-tenant case insert unexpectedly succeeded';
   exception when insufficient_privilege then null;
   end;
+end $$;
+
+insert into public.industry_ai_runs(organization_id,case_id,industry,task_type,jurisdiction,model_name,contract_version,output,status,human_review_required,actor_user_id)
+values(current_setting('test.org_a')::uuid,'20000000-0000-4000-8000-000000000001','trade','cross_document_comparison','UNSPECIFIED',
+  'test-model','test-v1','{"summary":"Synthetic review trigger check","escalation_reason":"Human review is required."}'::jsonb,
+  'ready_for_review',true,auth.uid());
+do $$
+begin
+  if (select count(*) from public.human_reviews where organization_id=current_setting('test.org_a')::uuid
+      and case_id='20000000-0000-4000-8000-000000000001' and status='pending') <> 1 then
+    raise exception 'industry analysis did not enter shared human review';
+  end if;
+  if (select count(*) from public.tasks where organization_id=current_setting('test.org_a')::uuid
+      and case_id='20000000-0000-4000-8000-000000000001' and title='Review trade analysis'
+      and requires_human_approval) <> 1 then
+    raise exception 'industry analysis did not create a shared review task';
+  end if;
 end $$;
 
 reset role;
