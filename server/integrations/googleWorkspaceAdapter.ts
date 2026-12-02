@@ -42,7 +42,13 @@ export class GoogleWorkspaceAdapter implements ConnectorAdapter {
   const provider=integrationProvider(providerId);if(!provider)throw new Error('Google Workspace provider is not in the integration catalog.');
   this.provider=provider;this.providerConfig=config[providerId];this.allowedScopes=this.providerConfig.scopes;this.requiredScopes=this.providerConfig.scopes;
  }
- isConfigured(){return Boolean(this.environment.GOOGLE_OAUTH_CLIENT_ID?.trim()&&this.environment.GOOGLE_OAUTH_CLIENT_SECRET?.trim()&&this.environment.GOOGLE_OAUTH_PRODUCTION_APPROVED==='true');}
+ isConfigured(){
+  try{
+   const env=this.environment,redirect=new URL(env.INTEGRATIONS_OAUTH_REDIRECT_URI??''),appUrl=new URL(env.EXPERTOS_APP_URL??''),key=Buffer.from(env.INTEGRATION_CREDENTIALS_KEY??'','base64');
+   const secureUrl=(url:URL)=>url.protocol==='https:'||url.hostname==='localhost';
+   return Boolean(env.GOOGLE_OAUTH_CLIENT_ID?.trim()&&env.GOOGLE_OAUTH_CLIENT_SECRET?.trim()&&env.GOOGLE_OAUTH_PRODUCTION_APPROVED==='true'&&(env.INTEGRATION_OAUTH_STATE_SECRET?.length??0)>=32&&key.length===32&&secureUrl(redirect)&&secureUrl(appUrl)&&redirect.pathname.includes('/api/v1/integrations/oauth/callback'));
+  }catch{return false;}
+ }
  private credentials(){const clientId=this.environment.GOOGLE_OAUTH_CLIENT_ID?.trim(),clientSecret=this.environment.GOOGLE_OAUTH_CLIENT_SECRET?.trim();if(!clientId||!clientSecret)throw new Error('Google Workspace OAuth is not configured on the EXPERTOS server.');return {clientId,clientSecret};}
  buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean}):string{
   const {clientId}=this.credentials(),redirect=new URL(input.redirectUri);if(redirect.protocol!=='https:'&&redirect.hostname!=='localhost')throw new Error('Google OAuth redirect URI must use HTTPS.');
