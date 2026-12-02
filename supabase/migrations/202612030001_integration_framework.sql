@@ -73,7 +73,7 @@ create table if not exists public.integration_activity_logs(
  summary text not null,
  metadata jsonb not null default '{}',
  created_at timestamptz not null default now(),
- foreign key(organization_id,connection_id) references public.integration_connections(organization_id,id) on delete set null
+ foreign key(organization_id,connection_id) references public.integration_connections(organization_id,id) on delete set null (connection_id)
 );
 create table if not exists public.integration_webhook_events(
  id uuid primary key default gen_random_uuid(),
