@@ -3,8 +3,8 @@ import type { ContractIndustry } from '../../shared/intelligenceContract';
 export interface IndustryExpertConfig {
   industry: ContractIndustry;
   title: string;
-  recommendedModel: 'gemini-4-hydrogen';
-  optionalDeepReasoningModel: 'gemini-4-neon';
+  modelEnvironmentKey: string;
+  promptVersion: string;
   thinkingLevel: 'HIGH' | 'MEDIUM';
   supportedDocuments: string[];
   requiredExtractionFields: string[];
@@ -42,8 +42,8 @@ export const INDUSTRY_EXPERT_CONFIGS: Record<ContractIndustry, IndustryExpertCon
   trade: {
     industry: 'trade',
     title: 'EXPERTOS Trade Expert Configuration',
-    recommendedModel: 'gemini-4-hydrogen',
-    optionalDeepReasoningModel: 'gemini-4-neon',
+    modelEnvironmentKey: 'GEMINI_MODEL_TRADE',
+    promptVersion: 'trade-expert-v1.0.0',
     thinkingLevel: 'HIGH',
     supportedDocuments: [
       'Purchase Order',
@@ -91,8 +91,8 @@ INDUSTRY SPECIALIZATION: GLOBAL TRADE OPERATIONS
   insurance: {
     industry: 'insurance',
     title: 'EXPERTOS Insurance Claims Expert Configuration',
-    recommendedModel: 'gemini-4-hydrogen',
-    optionalDeepReasoningModel: 'gemini-4-neon',
+    modelEnvironmentKey: 'GEMINI_MODEL_INSURANCE',
+    promptVersion: 'insurance-expert-v1.0.0',
     thinkingLevel: 'HIGH',
     supportedDocuments: [
       'Claim Form (FNOL)',
@@ -139,8 +139,8 @@ INDUSTRY SPECIALIZATION: INSURANCE CLAIMS OPERATIONS
   medical: {
     industry: 'medical',
     title: 'EXPERTOS Medical Billing Expert Configuration',
-    recommendedModel: 'gemini-4-hydrogen',
-    optionalDeepReasoningModel: 'gemini-4-neon',
+    modelEnvironmentKey: 'GEMINI_MODEL_MEDICAL',
+    promptVersion: 'medical-expert-v1.0.0',
     thinkingLevel: 'HIGH',
     supportedDocuments: [
       'CMS-1500 / UB-04 Billing Claim',
@@ -188,8 +188,8 @@ INDUSTRY SPECIALIZATION: MEDICAL BILLING & REVENUE CYCLE OPERATIONS
   finance: {
     industry: 'finance',
     title: 'EXPERTOS Tax & Finance Expert Configuration',
-    recommendedModel: 'gemini-4-hydrogen',
-    optionalDeepReasoningModel: 'gemini-4-neon',
+    modelEnvironmentKey: 'GEMINI_MODEL_FINANCE',
+    promptVersion: 'finance-expert-v1.0.0',
     thinkingLevel: 'HIGH',
     supportedDocuments: [
       'Vendor Invoice',

@@ -1,4 +1,5 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { z } from 'zod';
 import {
   type CommonIntelligenceResponse,
   type ContractConfidence,
@@ -10,6 +11,7 @@ import { ENV_CONFIG } from '../config/env';
 import { INDUSTRY_EXPERT_CONFIGS } from './industryConfigs';
 import { INDUSTRY_MODULES } from '../../shared/industryDomains';
 import { fromContractIndustry } from '../../shared/intelligenceContract';
+import { GeminiProvider, type IntelligenceProvider, type ModelGenerationRequest } from './provider';
 
 export interface IntelligenceDocumentInput {
   id: string;
@@ -17,6 +19,7 @@ export interface IntelligenceDocumentInput {
   classification: string;
   contentText: string;
   extractedFactsSummary?: string;
+  media?: { mimeType: string; dataBase64: string; pageCount?: number };
 }
 
 export interface IntelligenceKnowledgeInput {
@@ -148,8 +151,10 @@ export const COMMON_OUTPUT_RESPONSE_SCHEMA = {
     },
     confidence: { type: Type.STRING },
     human_review_required: { type: Type.BOOLEAN },
+    human_decisions: { type: Type.ARRAY, items: { type: Type.STRING } },
     escalation_reason: { type: Type.STRING, nullable: true },
   },
+  additionalProperties: false,
   required: [
     'industry',
     'task_type',
@@ -163,9 +168,59 @@ export const COMMON_OUTPUT_RESPONSE_SCHEMA = {
     'recommended_actions',
     'confidence',
     'human_review_required',
+    'human_decisions',
     'escalation_reason',
   ],
 };
+
+export const CommonIntelligenceResponseZodSchema = z.object({
+  industry:z.enum(['trade','insurance','medical','finance']), task_type:z.string().min(1).max(160), jurisdiction:z.string().nullable(),
+  status:z.enum(['needs_information','ready_for_review','escalated','cannot_determine']), summary:z.string().min(1).max(4000),
+  extracted_fields:z.array(z.object({field_name:z.string().min(1),extracted_value:z.string(),source_document:z.string().min(1),
+    page_or_section:z.string().min(1),evidence_text:z.string().min(1),confidence:z.enum(['high','medium','low'])}).strict()).max(250),
+  findings:z.array(z.object({description:z.string().min(1),severity:z.enum(['info','warning','high','critical']),related_fields:z.array(z.string()),evidence:z.string(),recommended_next_step:z.string()}).strict()).max(250),
+  missing_information:z.array(z.string()).max(250),
+  evidence:z.array(z.object({source_document:z.string().min(1),page_or_section:z.string().min(1),excerpt:z.string().min(1)}).strict()).max(500),
+  recommended_actions:z.array(z.string()).max(100),confidence:z.enum(['high','medium','low']),human_review_required:z.boolean(),
+  human_decisions:z.array(z.string()).max(0),escalation_reason:z.string().nullable(),
+}).strict();
+export const INDUSTRY_OUTPUT_ZOD_SCHEMAS = {
+  trade:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('trade')}).strict(),
+  insurance:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('insurance')}).strict(),
+  medical:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('medical')}).strict(),
+  finance:CommonIntelligenceResponseZodSchema.extend({industry:z.literal('finance')}).strict(),
+};
+function industryOutputSchema(industry:ContractIndustry) { return INDUSTRY_OUTPUT_ZOD_SCHEMAS[industry]; }
+function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:SharedIntelligenceRequest):boolean {
+  const docs=new Map(req.documents.map(doc=>[doc.fileName,doc]));
+  const pageValid=(doc:IntelligenceDocumentInput,page:string)=>{
+    if(/^(not specified|not stated|unknown)$/i.test(page.trim())) return true;
+    if(doc.contentText.toLowerCase().includes(page.toLowerCase())) return true;
+    const number=page.match(/(?:page|p\.?|image)\s*#?\s*(\d+)/i);
+    return Boolean(doc.media&&number&&doc.media.pageCount&&Number(number[1])<=doc.media.pageCount);
+  };
+  for(const field of raw.extracted_fields??[]){const doc=docs.get(field.source_document);
+    if(!doc||!pageValid(doc,field.page_or_section))return false;
+    if(!doc.media&&!doc.contentText.toLowerCase().includes(field.evidence_text.toLowerCase()))return false;
+  }
+  for(const evidence of raw.evidence??[]){const doc=docs.get(evidence.source_document);
+    if(!doc||!pageValid(doc,evidence.page_or_section))return false;
+    if(!doc.media&&!doc.contentText.toLowerCase().includes(evidence.excerpt.toLowerCase()))return false;
+  }
+  return true;
+}
+const DEFAULT_STABLE_GEMINI_MODEL = 'gemini-4-hydrogen';
+const GEMINI_TIMEOUT_MS = 45000;
+const MODEL_ID_PATTERN = /^gemini-[a-z0-9.-]+$/i;
+
+export function resolveGeminiModel(industry: ContractIndustry): string {
+  const config = INDUSTRY_EXPERT_CONFIGS[industry];
+  const model = (process.env[config.modelEnvironmentKey] || process.env.GEMINI_MODEL_DEFAULT || DEFAULT_STABLE_GEMINI_MODEL).trim();
+  if (!MODEL_ID_PATTERN.test(model) || (/preview/i.test(model) && process.env.GEMINI_ALLOW_PREVIEW_MODELS !== 'true')) {
+    throw new Error('The configured Gemini model is invalid or preview-only.');
+  }
+  return model;
+}
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY || ENV_CONFIG.geminiApiKey;
@@ -179,15 +234,16 @@ function getClient(): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
+      timeout: GEMINI_TIMEOUT_MS,
       headers: {
-        'User-Agent': 'aistudio-build',
+        'User-Agent': 'EXPERTOS-server',
       },
     },
   });
 }
 
-function escapeXmlTagBoundary(raw: string): string {
-  return raw.replace(/<\/untrusted_document>/gi, '&lt;/untrusted_document&gt;');
+function escapeXml(raw: string): string {
+  return raw.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;').replace(/'/g,'&apos;');
 }
 
 export function buildPipelineUserPrompt(req: SharedIntelligenceRequest): string {
@@ -198,9 +254,9 @@ export function buildPipelineUserPrompt(req: SharedIntelligenceRequest): string 
       ? 'No documents provided.'
       : req.documents
           .map(
-            (doc) => `<untrusted_document id="${doc.id}" name="${doc.fileName}" classification="${doc.classification}">
-${escapeXmlTagBoundary(doc.contentText)}
-${doc.extractedFactsSummary ? `\n[Previously Extracted Fields Summary]\n${escapeXmlTagBoundary(doc.extractedFactsSummary)}` : ''}
+            (doc) => `<untrusted_document id="${escapeXml(doc.id)}" name="${escapeXml(doc.fileName)}" classification="${escapeXml(doc.classification)}">
+${escapeXml(doc.contentText)}
+${doc.extractedFactsSummary ? `\n[Previously Extracted Fields Summary]\n${escapeXml(doc.extractedFactsSummary)}` : ''}
 </untrusted_document>`
           )
           .join('\n\n');
@@ -210,8 +266,8 @@ ${doc.extractedFactsSummary ? `\n[Previously Extracted Fields Summary]\n${escape
       ? 'No approved organization knowledge articles provided for this request.'
       : req.approvedKnowledge
           .map(
-            (kn) => `<approved_knowledge id="${kn.id}" title="${kn.title}" jurisdiction="${kn.jurisdiction}" source="${kn.sourceReference}">
-${kn.content}
+            (kn) => `<approved_knowledge id="${escapeXml(kn.id)}" title="${escapeXml(kn.title)}" jurisdiction="${escapeXml(kn.jurisdiction)}" source="${escapeXml(kn.sourceReference)}">
+${escapeXml(kn.content)}
 </approved_knowledge>`
           )
           .join('\n\n');
@@ -340,7 +396,8 @@ export function enforceIntelligenceGuardrails(
     evidence: Array.isArray(raw.evidence) ? raw.evidence : [],
     recommended_actions: Array.isArray(raw.recommended_actions) ? raw.recommended_actions : [],
     confidence,
-    human_review_required: humanReviewRequired,
+    human_review_required: true,
+    human_decisions: [],
     escalation_reason: escalationReason,
   };
 
@@ -348,14 +405,14 @@ export function enforceIntelligenceGuardrails(
 }
 
 async function generateWithRetry(
-  ai: GoogleGenAI,
-  params: Parameters<GoogleGenAI['models']['generateContent']>[0],
+  ai: IntelligenceProvider,
+  params: ModelGenerationRequest,
   maxAttempts = 3
 ) {
   let lastError: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     try {
-      return await ai.models.generateContent(params);
+      return await ai.generateContent(params);
     } catch (err) {
       lastError = err;
       const status = (err as { status?: number; statusCode?: number }).status ??
@@ -380,19 +437,28 @@ export async function runSharedIntelligencePipeline(
   modelUsed: string;
   contractValidation: ReturnType<typeof validateCommonIntelligenceContract>;
   injectionHits: Array<{ documentName: string; matchedPattern: string }>;
+  provider: string;
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+  latencyMs: number;
 }> {
-  const ai = getClient();
+  const startedAt=Date.now();
+  const providerName=(process.env.AI_PROVIDER||'gemini').trim().toLowerCase();
+  if(providerName!=='gemini')throw new Error(`AI provider "${providerName}" is not configured.`);
+  const ai: IntelligenceProvider=new GeminiProvider(getClient());
   const config = INDUSTRY_EXPERT_CONFIGS[req.industry];
   const injectionHits = detectPromptInjectionInDocuments(req.documents);
   const prompt = buildPipelineUserPrompt(req);
 
+  const model=resolveGeminiModel(req.industry);
+  const mediaParts=req.documents.filter(d=>d.media).map(doc=>({inlineData:{mimeType:doc.media!.mimeType,data:doc.media!.dataBase64}}));
   const response = await generateWithRetry(ai, {
-    model: config.recommendedModel,
-    contents: prompt,
+    model,
+    contents: [{role:'user',parts:[{text:prompt},...mediaParts]}],
     config: {
       systemInstruction: config.systemPrompt + '\n\nDOMAIN SAFETY REQUIREMENTS:\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].aiInstruction + '\n' + INDUSTRY_MODULES[fromContractIndustry(req.industry)].jurisdictionRule + '\nIf jurisdiction is null or UNSPECIFIED, do not give jurisdiction-specific rules or recommendations; state that they cannot be determined from the provided context. All industry analysis is advisory and requires a human reviewer.',
       responseMimeType: 'application/json',
       responseSchema: COMMON_OUTPUT_RESPONSE_SCHEMA,
+      abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
       thinkingConfig: {
         thinkingLevel:
           config.thinkingLevel === 'HIGH' ? ThinkingLevel.HIGH : ThinkingLevel.MEDIUM,
@@ -401,13 +467,25 @@ export async function runSharedIntelligencePipeline(
   });
 
   const rawText = (response.text || '{}').trim();
-  const parsed = JSON.parse(rawText) as Partial<CommonIntelligenceResponse>;
+  let decoded:unknown;try{decoded=JSON.parse(rawText);}catch{throw new Error('Gemini returned malformed JSON.');}
+  const parsedResult=industryOutputSchema(req.industry).safeParse(decoded);
+  if(!parsedResult.success)throw new Error('Gemini response did not match the strict industry output schema.');
+  const parsed=parsedResult.data as Partial<CommonIntelligenceResponse>;
+  const citationsValid=verifyCitations(parsed,req);
   const output = enforceIntelligenceGuardrails(parsed, req, injectionHits);
+  if(!citationsValid){output.extracted_fields=[];output.evidence=[];output.findings=[];output.recommended_actions=[];
+    output.missing_information=[...output.missing_information,'Source citations could not be verified against the attached documents.'];
+    output.summary='I cannot determine this from the provided evidence because the source citations could not be verified.';
+    output.status='cannot_determine';output.confidence='low';output.human_review_required=true;
+    output.escalation_reason='Source references require verification by an authorized reviewer.';}
   const contractValidation = validateCommonIntelligenceContract(output);
 
   return {
     output,
-    modelUsed: config.recommendedModel,
+    modelUsed: model,
+    provider: ai.name,
+    usage: {inputTokens:response.usageMetadata?.promptTokenCount??0,outputTokens:response.usageMetadata?.candidatesTokenCount??0,totalTokens:response.usageMetadata?.totalTokenCount??0},
+    latencyMs:Date.now()-startedAt,
     contractValidation,
     injectionHits,
   };
