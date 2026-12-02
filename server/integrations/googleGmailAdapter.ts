@@ -25,7 +25,7 @@ export class GoogleGmailAdapter implements ConnectorAdapter{
  buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean}):string{
   const {clientId}=this.credentials(),redirect=new URL(input.redirectUri);
   if(redirect.protocol!=='https:'&&redirect.hostname!=='localhost')throw new Error('Google OAuth redirect URI must use HTTPS.');
-  if(input.scopes.length===0||input.scopes.some(scope=>!this.allowedScopes.includes(scope)))throw new Error('Gmail OAuth scopes do not match the adapter allowlist.');
+  if(input.scopes.length===0||input.scopes.some(scope=>!this.allowedScopes.some(allowedScope=>allowedScope===scope)))throw new Error('Gmail OAuth scopes do not match the adapter allowlist.');
   const url=new URL('https://accounts.google.com/o/oauth2/v2/auth');
   url.searchParams.set('client_id',clientId);url.searchParams.set('redirect_uri',input.redirectUri);url.searchParams.set('response_type','code');
   url.searchParams.set('scope',input.scopes.join(' '));url.searchParams.set('state',input.state);url.searchParams.set('access_type','offline');url.searchParams.set('include_granted_scopes','true');
