@@ -671,6 +671,153 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     contractValid:result.contractValidation.valid});
 }));
 
+
+router.get('/organizations/:orgId/improvement',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await loadMembership(ctx,org);
+  const [feedback,prompts,evaluations,releases,runs,tasks]=await Promise.all([
+    rest('improvement_feedback?select=id,case_id,task_id,ai_run_id,industry,workflow_type,field_key,feedback_type,suggested_value,corrected_value,rationale,status,submitted_by,reviewed_by,review_notes,created_at,reviewed_at&organization_id=eq.'+org+'&order=created_at.desc&limit=200',ctx),
+    rest('improvement_prompt_versions?select=id,industry,version,system_prompt,domain_config,status,created_by,created_at,activated_at&organization_id=eq.'+org+'&order=industry.asc,version.desc&limit=100',ctx),
+    rest('improvement_evaluation_runs?select=id,industry,baseline_prompt_version_id,candidate_prompt_version_id,status,metrics,case_count,created_by,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=100',ctx),
+    rest('improvement_release_approvals?select=id,industry,prompt_version_id,evaluation_run_id,previous_prompt_version_id,action,rationale,approved_by,created_at&organization_id=eq.'+org+'&order=created_at.desc&limit=100',ctx),
+    rest('industry_ai_runs?select=id,case_id,industry,task_type,status,output,model_name,prompt_version_id,created_at,latency_ms&organization_id=eq.'+org+'&order=created_at.desc&limit=1000',ctx),
+    rest('tasks?select=id,status,case_id,created_at,updated_at&organization_id=eq.'+org+'&limit=1000',ctx)
+  ]);
+  const feedbackRows=Array.isArray(feedback)?feedback as JsonObject[]:[];
+  const runRows=Array.isArray(runs)?runs as JsonObject[]:[];
+  const taskRows=Array.isArray(tasks)?tasks as JsonObject[]:[];
+  const evalRows=Array.isArray(evaluations)?evaluations as JsonObject[]:[];
+  const byIndustry:JsonObject={};
+  for(const industry of ['trade','claims','medical','finance']){
+    const industryRuns=runRows.filter(r=>r.industry===industry);
+    const industryFeedback=feedbackRows.filter(r=>r.industry===industry);
+    const industryTasks=taskRows.filter(t=>String(t.case_id??'')&&industryRuns.some(r=>r.case_id===t.case_id));
+    const latestEval=evalRows.find(e=>e.industry===industry);
+    const em=latestEval?.metrics&&typeof latestEval.metrics==='object'?latestEval.metrics as JsonObject:null;
+    byIndustry[industry]=calculateImprovementMetrics({
+      runs:industryRuns as any,feedback:industryFeedback as any,tasks:industryTasks as any,
+      evaluation:em?{correct:Number(em.candidateCorrect??0),total:Number(em.caseCount??0)}:null
+    });
+  }
+  res.json({feedback,promptVersions:prompts,evaluationRuns:evaluations,releaseApprovals:releases,metricsByIndustry:byIndustry});
+}));
+router.get('/organizations/:orgId/improvement/ai-runs',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await loadMembership(ctx,org);
+  const industry=typeof req.query.industry==='string'?oneOf(req.query.industry,'Industry',['trade','claims','medical','finance'] as const):undefined;
+  const query=new URLSearchParams({select:'id,case_id,industry,task_type,status,output,model_name,prompt_version_id,created_at',organization_id:'eq.'+org,order:'created_at.desc',limit:'200'});
+  if(industry)query.set('industry','eq.'+industry);
+  const runs=await rest('industry_ai_runs?'+query.toString(),ctx);
+  res.json({runs});
+}));
+router.post('/organizations/:orgId/improvement/feedback',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await requireRole(ctx,org,['admin','supervisor','specialist']);
+  const parsed=FeedbackCreateSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Feedback fields are invalid.');
+  const input=parsed.data;
+  const runRows=await rest('industry_ai_runs?select=id,case_id,industry,task_type,jurisdiction,output,request_snapshot&organization_id=eq.'+org+'&id=eq.'+input.aiRunId+'&limit=1',ctx);
+  if(!Array.isArray(runRows)||!runRows.length)throw new HttpError(404,'AI run not found in this organization.');
+  const run=runRows[0] as JsonObject;
+  if(run.case_id!==input.caseId||run.industry!==input.industry||run.task_type!==input.workflowType)throw new HttpError(400,'Feedback must match the selected organization AI run.');
+  const output=run.output&&typeof run.output==='object'?run.output as JsonObject:{};
+  const fields=Array.isArray(output.extracted_fields)?output.extracted_fields as JsonObject[]:[];
+  const field=fields.find(f=>String(f.field_name).toLowerCase()===input.fieldKey.toLowerCase());
+  if(!field)throw new HttpError(400,'Choose a field present in the AI run output.');
+  const suggestedValue=field.extracted_value;
+  const correctedValue=input.feedbackType==='suggestion_approved'?suggestedValue:input.correctedValue;
+  const snapshot=run.request_snapshot&&typeof run.request_snapshot==='object'?run.request_snapshot as JsonObject:{};
+  const evaluationInput={...snapshot,caseId:input.caseId,taskType:String(run.task_type),jurisdiction:run.jurisdiction??null};
+  if(!Array.isArray(evaluationInput.documents)||!evaluationInput.documents.length)throw new HttpError(409,'This AI run predates evaluation input retention and cannot be used for a regression case.');
+  if(JSON.stringify(evaluationInput).length>90000)throw new HttpError(413,'The evaluation snapshot is too large.');
+  const created=await rest('improvement_feedback?select=id,organization_id,case_id,task_id,ai_run_id,industry,workflow_type,field_key,feedback_type,status,created_at',ctx,'POST',{
+    organization_id:org,case_id:input.caseId,task_id:input.taskId??null,ai_run_id:input.aiRunId,industry:input.industry,
+    workflow_type:input.workflowType,field_key:field.field_name,feedback_type:input.feedbackType,suggested_value:suggestedValue,
+    corrected_value:correctedValue??null,rationale:input.rationale,evaluation_input:evaluationInput,
+    status:'submitted',submitted_by:ctx.user.id
+  },'return=representation');
+  if(!Array.isArray(created)||!created.length)throw new HttpError(503,'Feedback could not be saved.');
+  res.status(201).json({feedback:created[0]});
+}));
+router.patch('/organizations/:orgId/improvement/feedback/:feedbackId',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
+  const feedbackId=uuid(req.params.feedbackId,'Feedback ID');
+  const parsed=FeedbackReviewSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Feedback review is invalid.');
+  const result=await rpc('review_improvement_feedback',ctx,{target_org_id:org,target_feedback_id:feedbackId,target_status:parsed.data.status,target_notes:parsed.data.reviewNotes});
+  res.json({feedbackId:uuid(result,'Feedback ID'),status:parsed.data.status,evaluationCaseCreated:parsed.data.status==='approved'});
+}));
+router.post('/organizations/:orgId/improvement/prompts',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
+  const parsed=PromptDraftSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Prompt version is invalid.');
+  const p=parsed.data;
+  const versions=await rest('improvement_prompt_versions?select=version&organization_id=eq.'+org+'&industry=eq.'+p.industry+'&order=version.desc&limit=1',ctx);
+  const version=Array.isArray(versions)&&versions.length?Number((versions[0] as JsonObject).version)+1:1;
+  const rows=await rest('improvement_prompt_versions?select=id,industry,version,status,created_at',ctx,'POST',{
+    organization_id:org,industry:p.industry,version,system_prompt:p.systemPrompt,domain_config:p.domainConfig,status:'draft',created_by:ctx.user.id
+  },'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(503,'Prompt draft could not be saved.');
+  res.status(201).json({promptVersion:rows[0]});
+}));
+router.post('/organizations/:orgId/improvement/evaluations',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
+  const parsed=EvaluationRequestSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Evaluation request is invalid.');
+  const {industry,promptVersionId}=parsed.data;
+  const candidates=await rest('improvement_prompt_versions?select=id,industry,version,system_prompt,domain_config,status&organization_id=eq.'+org+'&id=eq.'+promptVersionId+'&limit=1',ctx);
+  if(!Array.isArray(candidates)||!candidates.length)throw new HttpError(404,'Prompt version not found in this organization.');
+  const candidate=candidates[0] as JsonObject;if(candidate.industry!==industry||candidate.status!=='draft')throw new HttpError(409,'Evaluate a draft for the selected industry.');
+  const baselineRows=await rest('improvement_prompt_versions?select=id,system_prompt&organization_id=eq.'+org+'&industry=eq.'+industry+'&status=eq.active&limit=1',ctx);
+  const baseline=Array.isArray(baselineRows)&&baselineRows.length?baselineRows[0] as JsonObject:null;
+  const caseRows=await rest('improvement_evaluation_cases?select=id,approved_feedback_id,industry,workflow_type,field_key,expected_value,evaluation_input&organization_id=eq.'+org+'&industry=eq.'+industry+'&order=created_at.asc&limit=20',ctx);
+  const cases=Array.isArray(caseRows)?caseRows as JsonObject[]:[];
+  let baselineCorrect=0,candidateCorrect=0,baseErrors=0,candidateErrors=0,baseEscalated=0,candidateEscalated=0;
+  let baselineLatency=0,candidateLatency=0,inputTokens=0,outputTokens=0;
+  const caseResults:JsonObject[]=[];
+  for(const item of cases){
+    const snapshot=item.evaluation_input as JsonObject,docInputs=Array.isArray(snapshot.documents)?snapshot.documents as JsonObject[]:[];
+    const docs=docInputs.map(d=>({id:String(d.id),fileName:String(d.fileName),classification:String(d.classification),contentText:String(d.contentText??'')}));
+    const knowledge=Array.isArray(snapshot.approvedKnowledge)?snapshot.approvedKnowledge as JsonObject[]:[];
+    const baseRequest={industry:toContractIndustry(industry as IndustryId),taskType:String(snapshot.taskType??item.workflow_type),jurisdiction:typeof snapshot.jurisdiction==='string'?snapshot.jurisdiction:null,
+      userPrompt:String(snapshot.userPrompt??'Evaluate this approved synthetic or tenant-scoped case using its original workflow.'),documents:docs,
+      approvedKnowledge:knowledge.map(k=>({id:String(k.id),title:String(k.title),jurisdiction:String(k.jurisdiction),sourceReference:String(k.sourceReference),content:String(k.content)}))};
+    let base:Awaited<ReturnType<typeof runSharedIntelligencePipeline>>,next:Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
+    try{
+      base=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:baseline?String(baseline.system_prompt):undefined});
+      next=await runSharedIntelligencePipeline({...baseRequest,systemPromptOverride:String(candidate.system_prompt)});
+    }catch{throw new HttpError(503,'A regression model run failed; no evaluation result was recorded.');}
+    const expected=String(item.expected_value??'').trim().toLowerCase();
+    const matches=(result:typeof base)=>result.output.extracted_fields.some(f=>f.field_name.toLowerCase()===String(item.field_key).toLowerCase()&&f.extracted_value.trim().toLowerCase()===expected);
+    const baseMatch=matches(base),nextMatch=matches(next);
+    if(baseMatch)baselineCorrect++;if(nextMatch)candidateCorrect++;
+    if(!base.contractValidation.valid||base.output.status==='cannot_determine')baseErrors++;
+    if(!next.contractValidation.valid||next.output.status==='cannot_determine')candidateErrors++;
+    if(base.output.status==='escalated')baseEscalated++;if(next.output.status==='escalated')candidateEscalated++;
+    baselineLatency+=base.latencyMs;candidateLatency+=next.latencyMs;
+    inputTokens+=base.usage.inputTokens+next.usage.inputTokens;outputTokens+=base.usage.outputTokens+next.usage.outputTokens;
+    caseResults.push({evaluationCaseId:item.id,baselineCorrect:baseMatch,candidateCorrect:nextMatch,baselineStatus:base.output.status,candidateStatus:next.output.status});
+  }
+  const count=cases.length,accuracy=compareEvaluationAccuracy(baselineCorrect,candidateCorrect,count);
+  const baselineErrorRate=count?baselineErrors/count:0,candidateErrorRate=count?candidateErrors/count:0;
+  const status=count<5?'insufficient_cases':candidateCorrect>=baselineCorrect&&candidateErrorRate<=baselineErrorRate?'passed':'failed';
+  const metrics={...accuracy,caseCount:count,baselineCorrect,candidateCorrect,baselineValidationErrorRate:baselineErrorRate,candidateValidationErrorRate:candidateErrorRate,
+    baselineEscalationRate:count?baselineEscalated/count:null,candidateEscalationRate:count?candidateEscalated/count:null,
+    baselineAverageProcessingTimeMs:count?Math.round(baselineLatency/count):null,candidateAverageProcessingTimeMs:count?Math.round(candidateLatency/count):null,
+    inputTokens,outputTokens,caseResults,releaseRule:'At least 5 approved cases, no lower exact-field accuracy, and no higher validation/cannot-determine rate.'};
+  const saved=await rest('improvement_evaluation_runs?select=id,industry,status,metrics,case_count,created_at',ctx,'POST',{
+    organization_id:org,industry,baseline_prompt_version_id:baseline?.id??null,candidate_prompt_version_id:promptVersionId,
+    status,metrics,case_count:count,created_by:ctx.user.id
+  },'return=representation');
+  if(!Array.isArray(saved)||!saved.length)throw new HttpError(503,'Evaluation report could not be saved.');
+  res.status(201).json({evaluationRun:saved[0]});
+}));
+router.post('/organizations/:orgId/improvement/prompts/:promptId/release',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await requireRole(ctx,org,['admin']);const promptId=uuid(req.params.promptId,'Prompt version ID');
+  const b=bodyObject(req.body),evaluationRunId=uuid(b.evaluationRunId,'Evaluation run ID'),rationale=text(b.rationale,'Release rationale',3,2000);
+  const approval=await rpc('transition_improvement_prompt',ctx,{target_org_id:org,target_version_id:promptId,target_eval_run_id:evaluationRunId,target_action:'activate',target_rationale:rationale});
+  res.status(201).json({approvalId:uuid(approval,'Release approval ID'),action:'activate'});
+}));
+router.post('/organizations/:orgId/improvement/prompts/:promptId/rollback',authRequired,handle(async(req,res,ctx)=>{
+  const org=orgId(req);await requireRole(ctx,org,['admin']);const promptId=uuid(req.params.promptId,'Prompt version ID');
+  const b=bodyObject(req.body),rationale=text(b.rationale,'Rollback rationale',3,2000);
+  const approval=await rpc('transition_improvement_prompt',ctx,{target_org_id:org,target_version_id:promptId,target_eval_run_id:null,target_action:'rollback',target_rationale:rationale});
+  res.status(201).json({approvalId:uuid(approval,'Release approval ID'),action:'rollback'});
+}));
+
 export const platformRouter = router;
 
 export function platformErrorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
