@@ -153,8 +153,8 @@ export const COMMON_OUTPUT_RESPONSE_SCHEMA = {
     human_review_required: { type: Type.BOOLEAN },
     human_decisions: { type: Type.ARRAY, items: { type: Type.STRING } },
     escalation_reason: { type: Type.STRING, nullable: true },
-    additionalProperties: false,
   },
+  additionalProperties: false,
   required: [
     'industry',
     'task_type',
@@ -437,6 +437,9 @@ export async function runSharedIntelligencePipeline(
   modelUsed: string;
   contractValidation: ReturnType<typeof validateCommonIntelligenceContract>;
   injectionHits: Array<{ documentName: string; matchedPattern: string }>;
+  provider: string;
+  usage: { inputTokens: number; outputTokens: number; totalTokens: number };
+  latencyMs: number;
 }> {
   const startedAt=Date.now();
   const providerName=(process.env.AI_PROVIDER||'gemini').trim().toLowerCase();
