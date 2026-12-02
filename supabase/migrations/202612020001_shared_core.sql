@@ -205,17 +205,17 @@ returns boolean language sql stable security definer set search_path = public, p
 $$;
 
 create or replace function public.has_org_role(org_id uuid, allowed_roles text[])
-returns boolean language sql stable security definer set search_path = public, pg_temp as $
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select exists (select 1 from public.organization_memberships m
     where m.organization_id = org_id and m.user_id = auth.uid()
       and m.status = 'active' and m.role = any(allowed_roles))
-$;
+$$;
 
 create or replace function public.user_is_org_member(target_org_id uuid, target_user_id uuid)
-returns boolean language sql stable security definer set search_path = public, pg_temp as $
+returns boolean language sql stable security definer set search_path = public, pg_temp as $$
   select exists (select 1 from public.organization_memberships m
     where m.organization_id = target_org_id and m.user_id = target_user_id and m.status = 'active')
-$;
+$$;
 
 create or replace function public.create_organization(
   org_name text, org_country text, org_primary_industry text, org_enabled_industries text[]
@@ -348,7 +348,7 @@ begin
 end $$;
 
 create or replace function public.prevent_last_active_admin()
-returns trigger language plpgsql security definer set search_path = public, pg_temp as $
+returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 begin
   if old.status='active' and old.role='admin' and (new.status<>'active' or new.role<>'admin')
      and not exists(select 1 from public.organization_memberships m
@@ -356,7 +356,7 @@ begin
     raise exception 'organization must retain an active admin' using errcode='23514';
   end if;
   return new;
-$;
+$$;
 create trigger membership_keep_admin before update on public.organization_memberships
 for each row execute function public.prevent_last_active_admin();
 
@@ -427,7 +427,7 @@ revoke all on function public.register_document_version(uuid,uuid,uuid,text,text
 grant execute on function public.register_document_upload(uuid,uuid,uuid,text,text,text,bigint,text,text,uuid) to authenticated;
 grant execute on function public.register_document_version(uuid,uuid,uuid,text,text,bigint,text,text) to authenticated;
 create or replace function public.update_assigned_task_status(target_org_id uuid,target_task_id uuid,target_status text)
-returns boolean language plpgsql security definer set search_path = public, pg_temp as $
+returns boolean language plpgsql security definer set search_path = public, pg_temp as $$
 declare changed integer;
 begin
   if target_status not in ('todo','in_progress','blocked','completed') then raise exception 'invalid status' using errcode='22023'; end if;
@@ -438,7 +438,7 @@ begin
   get diagnostics changed = row_count;
   if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
   return true;
-$;
+$$;
 revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
 
