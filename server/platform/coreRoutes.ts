@@ -327,9 +327,9 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes}},'POST','return=minimal');
  res.json({authorizationUrl,status:'authorization_required',providerId,requestedScopes:scopes});
 }));
-function sendOAuthPopup(res:Response,providerValue:string,success:boolean):void{
+function sendOAuthPopup(res:Response,providerValue:string,success:boolean,errorMessage?:string):void{
  const appOrigin=new URL(env('EXPERTOS_APP_URL')).origin,providerId=/^[a-z0-9-]{1,80}$/.test(providerValue)?providerValue:'unknown',nonce=crypto.randomBytes(16).toString('hex');
- const message=JSON.stringify({type:'expertos.integration.oauth.complete',providerId,success,error:success?undefined:'authorization_failed'});
+ const message=JSON.stringify({type:'expertos.integration.oauth.complete',providerId,success,error:success?undefined:(errorMessage??'Provider authorization was not completed. Check provider setup and requested permissions.')});
  res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');
  res.setHeader('Content-Security-Policy',"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'nonce-"+nonce+"'");
  res.status(200).type('html').send('<!doctype html><html><head><meta charset="utf-8"><title>EXPERTOS connection</title></head><body><p>Returning to EXPERTOS…</p><script nonce="'+nonce+'">if(window.opener){window.opener.postMessage('+message+','+JSON.stringify(appOrigin)+');window.close();}</script></body></html>');
@@ -411,7 +411,7 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
    }
    const tokens=OAuthTokensSchema.parse({...exchanged,refreshToken:exchanged.refreshToken??priorRefresh});
    if(adapter.requiresRefreshToken&&!tokens.refreshToken)throw new HttpError(502,'The provider did not return the required offline refresh token. Start authorization again.');
-   if(adapter.requiredScopes.some(scope=>!tokens.scopes.includes(scope)))throw new HttpError(502,'The provider did not grant all required permissions. Review the requested scopes and authorize again.');
+   if([...adapter.requiredScopes,...requested].some(scope=>!tokens.scopes.includes(scope)))throw new HttpError(502,'The provider did not grant all requested permissions. Review the app scope configuration and authorize again.');
    const account=adapter.getAccount?await adapter.getAccount(tokens,providerData):undefined;
    const key=env('INTEGRATION_CREDENTIALS_KEY'),connectionRows=await serviceRest('/rest/v1/integration_connections?on_conflict=organization_id,provider_id',{organization_id:org,provider_id:providerId,status:'connected',granted_scopes:tokens.scopes,connected_by:userId,connected_at:new Date().toISOString(),external_account_ref:account?.email??account?.accountId??null,last_error_code:null},'POST','resolution=merge-duplicates,return=representation');
    if(!Array.isArray(connectionRows)||!connectionRows.length)throw new HttpError(503,'Integration connection could not be saved.');
@@ -419,8 +419,9 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
    await serviceRest('/rest/v1/integration_credentials?on_conflict=organization_id,connection_id',{organization_id:org,connection_id:connectionId,provider_id:providerId,envelope_version:1,key_id:'primary',encrypted_access_token:JSON.stringify(encryptIntegrationSecret(tokens.accessToken,key)),encrypted_refresh_token:tokens.refreshToken?JSON.stringify(encryptIntegrationSecret(tokens.refreshToken,key)):null,token_expires_at:tokens.expiresAt??null,rotated_at:new Date().toISOString()},'POST','resolution=merge-duplicates,return=minimal');
    await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,connection_id:connectionId,provider_id:providerId,actor_user_id:userId,action:'connected',outcome:'success',summary:'Provider authorization and account verification completed.'},'POST','return=minimal');
    sendOAuthPopup(res,providerId,true);
-  }catch{
-   try{sendOAuthPopup(res,rawProvider,false);}catch{res.status(503).type('text').send('The integration callback could not be completed. Return to EXPERTOS and try again.');}
+  }catch(error){
+   const reason=error instanceof HttpError?error.message:(rawProvider==='shopify'?'Shopify authorization could not be verified. Check the store URL, Partner app scopes, redirect URL, and OAuth configuration.':'Provider authorization could not be completed. Check the provider setup and try again.');
+   try{sendOAuthPopup(res,rawProvider,false,reason);}catch{res.status(503).type('text').send('The integration callback could not be completed. Return to EXPERTOS and try again.');}
   }
  })();
 });
