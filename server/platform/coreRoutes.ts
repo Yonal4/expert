@@ -9,6 +9,7 @@ import {INTEGRATION_CATALOG,IntegrationConnectRequestSchema,integrationProvider}
 import {connectorRegistry,OAuthTokensSchema,freshOAuthTokens} from '../integrations/connectorFramework';
 import {GoogleGmailAdapter} from '../integrations/googleGmailAdapter';
 import {GoogleWorkspaceAdapter} from '../integrations/googleWorkspaceAdapter';
+import {ShopifyAdapter,normalizeShopifyDomain} from '../integrations/shopifyAdapter';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState} from '../integrations/credentialVault';
 import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
@@ -198,6 +199,7 @@ const googleGmailAdapter=new GoogleGmailAdapter();
 connectorRegistry.register(googleGmailAdapter);
 const googleDriveAdapter=new GoogleWorkspaceAdapter('google-drive');connectorRegistry.register(googleDriveAdapter);
 const googleCalendarAdapter=new GoogleWorkspaceAdapter('google-calendar');connectorRegistry.register(googleCalendarAdapter);
+const shopifyAdapter=new ShopifyAdapter();connectorRegistry.register(shopifyAdapter);
 const router = Router();
 
 const authRequired = asyncHandler(async (req, _res) => {
@@ -307,7 +309,8 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  const providerId=text(req.params.providerId,'Provider ID',2,80),provider=integrationProvider(providerId);if(!provider)throw new HttpError(404,'Integration provider not found.');
  const parsed=IntegrationConnectRequestSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Provide a valid access reason and requested scopes.');
  const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'This provider is listed, but its provider adapter is not installed.');
- if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,'This provider needs server OAuth credentials before it can be connected.');
+ if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,providerId==='shopify'?'Shopify OAuth is not configured on the EXPERTOS server (SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET are required).':'This provider needs server OAuth credentials before it can be connected.');
+ let providerData:Record<string,string>={};try{providerData=adapter.validateConnectionInput?.(parsed.data)??{};}catch(error){throw new HttpError(400,error instanceof Error?error.message:'Provider connection details are invalid.');}
  const redirectUri=integrationOAuthRedirectUri(providerId),stateSecret=env('INTEGRATION_OAUTH_STATE_SECRET');
  const scopes=parsed.data.scopes.length?parsed.data.scopes:[...adapter.requiredScopes];
  if(scopes.some(scope=>!adapter.allowedScopes.includes(scope))||adapter.requiredScopes.some(scope=>!scopes.includes(scope)))throw new HttpError(400,'Requested permissions exceed or omit the provider adapter scope policy.');
@@ -318,8 +321,8 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
   else forceConsent=true;
  }
  const nonce=crypto.randomUUID(),expiresAt=Math.floor(Date.now()/1000)+300,codeVerifier=adapter.supportsPkce?crypto.randomBytes(32).toString('base64url'):undefined;
- const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,codeVerifier,exp:expiresAt});
- const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes,codeVerifier,forceConsent});
+ const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,codeVerifier,providerData,exp:expiresAt});
+ const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes,codeVerifier,forceConsent,providerData});
  await serviceRest('/rest/v1/integration_oauth_states',{nonce,organization_id:org,user_id:ctx.user.id,provider_id:providerId,expires_at:new Date(expiresAt*1000).toISOString()},'POST','return=minimal');
  await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes}},'POST','return=minimal');
  res.json({authorizationUrl,status:'authorization_required',providerId,requestedScopes:scopes});
@@ -341,10 +344,11 @@ router.get('/organizations/:orgId/integrations/:providerId/account',authRequired
  if(!Array.isArray(credentials)||!credentials.length)throw new HttpError(503,'Encrypted provider credentials are unavailable.');
  const record=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
  const tokens=OAuthTokensSchema.parse({accessToken:decryptIntegrationSecret(JSON.parse(String(record.encrypted_access_token)),key),refreshToken:record.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_refresh_token)),key):undefined,expiresAt:record.token_expires_at??undefined,scopes:connection.granted_scopes??[]});
- const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,persist:async next=>{
+ const providerData=providerId==='shopify'?{shop:normalizeShopifyDomain(String(connection.external_account_ref??''))}:undefined;
+ const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,providerData,persist:async next=>{
   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
  }});
- try{const account=await adapter.getAccount(fresh);res.json({status:'connected',account:{email:account.email??connection.external_account_ref??null}});}
+ try{const account=await adapter.getAccount(fresh,providerData);res.json({status:'connected',account:{email:account.email??connection.external_account_ref??null}});}
  catch(error){if(typeof error==='object'&&error!==null&&'status'in error&&Number((error as {status:unknown}).status)===401){await serviceRest('/rest/v1/integration_connections?organization_id=eq.'+org+'&id=eq.'+connection.id,{status:'reauthorization_required',last_error_code:'provider_unauthorized',last_error_at:new Date().toISOString()},'PATCH','return=minimal');throw new HttpError(409,'Google authorization has expired or was revoked. Reconnect this account.');}throw error;}
 }));
 router.get('/organizations/:orgId/integrations/gmail/messages',authRequired,handle(async(req,res,ctx)=>{
@@ -375,7 +379,7 @@ router.get('/organizations/:orgId/integrations/:providerId/resources',authRequir
  const fresh=await freshOAuthTokens({tenantConnectionKey:org+':'+String(connection.id),tokens,adapter,persist:async next=>{
   await serviceRest('/rest/v1/integration_credentials?organization_id=eq.'+org+'&connection_id=eq.'+connection.id,{encrypted_access_token:JSON.stringify(encryptIntegrationSecret(next.accessToken,key)),encrypted_refresh_token:next.refreshToken?JSON.stringify(encryptIntegrationSecret(next.refreshToken,key)):null,token_expires_at:next.expiresAt??null,rotated_at:new Date().toISOString()},'PATCH','return=minimal');
  }});
- const resources=await adapter.listResources(fresh);
+ const resources=await adapter.listResources(fresh,providerData);
  res.json({resources,contentIncluded:false,storedInExpertos:false});
 }));
 router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
@@ -387,14 +391,16 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
    let payload:JsonObject;try{payload=bodyObject(JSON.parse(payloadText));}catch{throw new HttpError(400,'Malformed OAuth state.');}
    const org=uuid(payload.orgId,'Organization ID'),userId=uuid(payload.userId,'User ID'),nonce=uuid(payload.nonce,'OAuth nonce');
    if(payload.providerId!==providerId||typeof payload.redirectUri!=='string'||!Array.isArray(payload.scopes))throw new HttpError(400,'OAuth callback mismatch.');
+   if(typeof req.query.error==='string'||!code)throw new HttpError(400,'Authorization was cancelled.');
    const consumed=await serviceRest('/rest/v1/integration_oauth_states?nonce=eq.'+nonce+'&organization_id=eq.'+org+'&user_id=eq.'+userId+'&provider_id=eq.'+providerId+'&consumed_at=is.null&expires_at=gt.'+encodeURIComponent(new Date().toISOString()),{consumed_at:new Date().toISOString()},'PATCH','return=representation');
    if(!Array.isArray(consumed)||!consumed.length)throw new HttpError(409,'OAuth state was already used or expired.');
-   if(typeof req.query.error==='string'||!code)throw new HttpError(400,'Authorization was cancelled.');
    const adapter=connectorRegistry.get(providerId);if(!adapter)throw new HttpError(503,'Provider adapter is not enabled.');
    if(adapter.isConfigured&&!adapter.isConfigured())throw new HttpError(503,'Provider credentials are not configured.');
+   const providerData=payload.providerData&&typeof payload.providerData==='object'?payload.providerData as Record<string,string>:{};
+   adapter.verifyCallback?.({query:req.query as Record<string,string|string[]|undefined>,providerData});
    const membership=await serviceRest('/rest/v1/organization_memberships?select=id&organization_id=eq.'+org+'&user_id=eq.'+userId+'&status=eq.active&limit=1');
    if(!Array.isArray(membership)||!membership.length)throw new HttpError(403,'Authorizing user no longer has organization access.');
-   const requested=payload.scopes as string[],exchanged=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined,requestedScopes:requested}));
+   const requested=payload.scopes as string[],exchanged=OAuthTokensSchema.parse(await adapter.exchangeCode({code,redirectUri:String(payload.redirectUri),codeVerifier:typeof payload.codeVerifier==='string'?payload.codeVerifier:undefined,requestedScopes:requested,providerData}));
    const priorConnections=await serviceRest('/rest/v1/integration_connections?select=id&organization_id=eq.'+org+'&provider_id=eq.'+providerId+'&limit=1');
    let priorRefresh:string|undefined;
    if(Array.isArray(priorConnections)&&priorConnections.length){
@@ -402,8 +408,9 @@ router.get('/integrations/oauth/callback/:providerId',(req,res)=>{
     if(Array.isArray(priorCredentials)&&priorCredentials.length){const value=(priorCredentials[0] as JsonObject).encrypted_refresh_token;if(typeof value==='string'&&value)priorRefresh=decryptIntegrationSecret(JSON.parse(value),env('INTEGRATION_CREDENTIALS_KEY'));}
    }
    const tokens=OAuthTokensSchema.parse({...exchanged,refreshToken:exchanged.refreshToken??priorRefresh});
-   if(adapter.requiresRefreshToken&&!tokens.refreshToken)throw new HttpError(502,'Google did not provide offline access. Start the consent flow again.');
-   const account=adapter.getAccount?await adapter.getAccount(tokens):undefined;
+   if(adapter.requiresRefreshToken&&!tokens.refreshToken)throw new HttpError(502,'The provider did not return the required offline refresh token. Start authorization again.');
+   if(adapter.requiredScopes.some(scope=>!tokens.scopes.includes(scope)))throw new HttpError(502,'The provider did not grant all required permissions. Review the requested scopes and authorize again.');
+   const account=adapter.getAccount?await adapter.getAccount(tokens,providerData):undefined;
    const key=env('INTEGRATION_CREDENTIALS_KEY'),connectionRows=await serviceRest('/rest/v1/integration_connections?on_conflict=organization_id,provider_id',{organization_id:org,provider_id:providerId,status:'connected',granted_scopes:tokens.scopes,connected_by:userId,connected_at:new Date().toISOString(),external_account_ref:account?.email??account?.accountId??null,last_error_code:null},'POST','resolution=merge-duplicates,return=representation');
    if(!Array.isArray(connectionRows)||!connectionRows.length)throw new HttpError(503,'Integration connection could not be saved.');
    const connectionId=String((connectionRows[0] as JsonObject).id);
@@ -426,7 +433,9 @@ router.delete('/organizations/:orgId/integrations/:providerId',authRequired,hand
  const record=credentials[0] as JsonObject,key=env('INTEGRATION_CREDENTIALS_KEY');
  const access=record.encrypted_access_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_access_token)),key):'';
  const refresh=record.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_refresh_token)),key):undefined;
- await adapter.revoke({accessToken:access,refreshToken:refresh,scopes:[]});
+ const providerData=providerId==='shopify'?{shop:normalizeShopifyDomain(String(connection.external_account_ref??''))}:undefined;
+ const revocationResult=await adapter.revoke({accessToken:access,refreshToken:refresh,scopes:connection.granted_scopes??[]},providerData);
+ const remoteRevocationConfirmed=revocationResult!==false;
  const googleProviderIds=['gmail','google-drive','google-calendar'];
  if(googleProviderIds.includes(providerId)){
   const accountRef=String(connection.external_account_ref??'').trim().toLowerCase();
@@ -435,9 +444,9 @@ router.delete('/organizations/:orgId/integrations/:providerId',authRequired,hand
   for(const affectedProvider of affected){const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:affectedProvider,p_remote_revocation_confirmed:true});if(disconnected!==true)throw new HttpError(409,'Google access was revoked, but local connection cleanup was not confirmed for every Google service.');}
   res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true,affectedProviders:affected});return;
  }
- const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId,p_remote_revocation_confirmed:true});
+ const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId,p_remote_revocation_confirmed:remoteRevocationConfirmed});
  if(disconnected!==true)throw new HttpError(409,'Provider access was revoked, but local connection cleanup was not confirmed.');
- res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true});
+ res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed});
 }));
 router.patch('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
   const id = orgId(req); await requireRole(ctx, id, ['admin']);
