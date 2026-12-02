@@ -1,0 +1,510 @@
+import crypto from 'node:crypto';
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
+
+type JsonObject = Record<string, unknown>;
+type PlatformUser = { id: string; email: string; fullName: string; title: string; createdAt: string };
+type PlatformContext = { token: string; user: PlatformUser };
+type Industry = 'trade' | 'claims' | 'medical' | 'finance';
+type Role = 'admin' | 'supervisor' | 'specialist' | 'operator';
+
+interface PlatformRequest extends Request { platform?: PlatformContext }
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
+function env(name: string): string {
+  const value = process.env[name]?.trim();
+  if (!value) throw new HttpError(503, `Platform service is not configured (${name}).`);
+  return value.replace(/\/$/, '');
+}
+function supabaseUrl(): string { return env('SUPABASE_URL'); }
+function anonKey(): string { return env('SUPABASE_ANON_KEY'); }
+
+function bodyObject(value: unknown): JsonObject {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new HttpError(400, 'A JSON object is required.');
+  return value as JsonObject;
+}
+function text(value: unknown, label: string, min = 1, max = 500): string {
+  if (typeof value !== 'string') throw new HttpError(400, `${label} must be text.`);
+  const result = value.trim();
+  if (result.length < min || result.length > max) throw new HttpError(400, `${label} must be between ${min} and ${max} characters.`);
+  return result;
+}
+function maybeText(value: unknown, label: string, max = 500): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  return text(value, label, 0, max);
+}
+function oneOf<T extends string>(value: unknown, label: string, choices: readonly T[]): T {
+  if (typeof value !== 'string' || !choices.includes(value as T)) throw new HttpError(400, `${label} is invalid.`);
+  return value as T;
+}
+function uuid(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)) {
+    throw new HttpError(400, `${label} must be a valid ID.`);
+  }
+  return value;
+}
+function email(value: unknown): string {
+  const result = text(value, 'Email', 3, 254).toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(result)) throw new HttpError(400, 'Email address is invalid.');
+  return result;
+}
+function industries(value: unknown): Industry[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4) throw new HttpError(400, 'Choose one or more enabled industries.');
+  return [...new Set(value.map(v => oneOf(v, 'Industry', ['trade','claims','medical','finance'] as const)))];
+}
+function tokenFrom(req: Request): string {
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Bearer ')) throw new HttpError(401, 'Sign in is required.');
+  return header.slice(7).trim();
+}
+function current(req: Request): PlatformContext {
+  const ctx = (req as PlatformRequest).platform;
+  if (!ctx) throw new HttpError(401, 'Sign in is required.');
+  return ctx;
+}
+function asyncHandler(fn: (req: Request, res: Response) => Promise<void>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void fn(req, res).catch(next);
+  };
+}
+
+async function supabase(path: string, token: string, init: RequestInit = {}): Promise<unknown> {
+  const headers = new Headers(init.headers);
+  headers.set('apikey', anonKey());
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  let response: globalThis.Response;
+  try {
+    response = await fetch(`${supabaseUrl()}${path}`, { ...init, headers, signal: AbortSignal.timeout(15000) });
+  } catch {
+    throw new HttpError(503, 'Identity or data service is temporarily unavailable.');
+  }
+  const raw = await response.text();
+  let data: unknown = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+  if (!response.ok) {
+    const status = response.status === 401 ? 401 : response.status === 403 ? 403 : response.status >= 500 ? 503 : 400;
+    const message = status >= 500 ? 'Identity or data service is temporarily unavailable.' : 'The request was rejected by the identity or data service.';
+    throw new HttpError(status, message);
+  }
+  return data;
+}
+
+async function rest(path: string, ctx: PlatformContext, method = 'GET', body?: unknown, prefer?: string): Promise<unknown> {
+  const headers = new Headers();
+  if (prefer) headers.set('Prefer', prefer);
+  return supabase(`/rest/v1/${path}`, ctx.token, {
+    method,
+    headers,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+}
+async function rpc(name: string, ctx: PlatformContext, body: JsonObject): Promise<unknown> {
+  return supabase(`/rest/v1/rpc/${name}`, ctx.token, { method: 'POST', body: JSON.stringify(body) });
+}
+function orgId(req: Request): string { return uuid(req.params.orgId, 'Organization ID'); }
+
+async function loadMembership(ctx: PlatformContext, id: string): Promise<Role> {
+  const rows = await rest(
+    `organization_memberships?select=role&organization_id=eq.${id}&user_id=eq.${ctx.user.id}&status=eq.active&limit=1`,
+    ctx,
+  );
+  if (!Array.isArray(rows) || !rows.length) throw new HttpError(403, 'You do not have access to this organization.');
+  return oneOf((rows[0] as JsonObject).role, 'Role', ['admin','supervisor','specialist','operator'] as const);
+}
+async function requireRole(ctx: PlatformContext, id: string, allowed: readonly Role[]): Promise<void> {
+  const role = await loadMembership(ctx, id);
+  if (!allowed.includes(role)) throw new HttpError(403, 'Your role cannot perform this action.');
+}
+async function requireOrganizationMember(ctx: PlatformContext, org: string, userId: string): Promise<void> {
+  const rows = await rest(`organization_memberships?select=id&organization_id=eq.${org}&user_id=eq.${userId}&status=eq.active&limit=1`, ctx);
+  if (!Array.isArray(rows) || !rows.length) throw new HttpError(400, 'The selected user is not an active member of this organization.');
+}
+async function organization(ctx: PlatformContext, id: string): Promise<JsonObject> {
+  const rows = await rest(`organizations?select=*&id=eq.${id}&limit=1`, ctx);
+  if (!Array.isArray(rows) || !rows.length) throw new HttpError(404, 'Organization not found.');
+  return rows[0] as JsonObject;
+}
+async function ensureProfile(token:string,user:{id:string,email:string,fullName:string}):Promise<PlatformUser>{
+  const rows=await supabase(`/rest/v1/profiles?select=id,email,full_name,title,created_at&id=eq.${user.id}&limit=1`,token);
+  if(Array.isArray(rows)&&rows.length){
+    const row=rows[0] as JsonObject;
+    return {id:user.id,email:String(row.email),fullName:String(row.full_name??''),title:String(row.title??''),createdAt:String(row.created_at)};
+  }
+  await supabase('/rest/v1/profiles',token,{method:'POST',body:JSON.stringify({id:user.id,email:user.email,full_name:user.fullName,title:''}),headers:{Prefer:'return=minimal'}});
+  return {id:user.id,email:user.email,fullName:user.fullName,title:'',createdAt:new Date().toISOString()};
+}
+async function sessionOrganizations(ctx:PlatformContext):Promise<Array<{organization:JsonObject;role:unknown}>>{
+  const rows=await rest(`organization_memberships?select=organization_id,role&user_id=eq.${ctx.user.id}&status=eq.active`,ctx);
+  return Array.isArray(rows)?await Promise.all(rows.map(async item=>{
+    const membership=item as JsonObject;
+    return {organization:await organization(ctx,String(membership.organization_id)),role:membership.role};
+  })):[];
+}
+async function loadSupabaseContext(token:string):Promise<PlatformContext>{
+  const user=bodyObject(await supabase('/auth/v1/user',token));
+  const id=uuid(user.id,'User ID');const userEmail=email(user.email);
+  const metadata=user.user_metadata&&typeof user.user_metadata==='object'?user.user_metadata as JsonObject:{};
+  const fullName=typeof metadata.full_name==='string'?metadata.full_name.slice(0,160):'';
+  return {token,user:await ensureProfile(token,{id,email:userEmail,fullName})};
+}
+const router = Router();
+
+const authRequired = asyncHandler(async (req, _res) => {
+  const token = tokenFrom(req);
+  const user = bodyObject(await supabase('/auth/v1/user', token));
+  const id = uuid(user.id, 'User ID');
+  const userEmail = email(user.email);
+  const metadata = user.user_metadata && typeof user.user_metadata === 'object' ? user.user_metadata as JsonObject : {};
+  const fullName = typeof metadata.full_name === 'string' ? metadata.full_name.slice(0,160) : '';
+  const profile = await ensureProfile(token, {id,email:userEmail,fullName});
+  (req as PlatformRequest).platform = { token, user: profile };
+});
+
+function handle(fn: (req: Request, res: Response, ctx: PlatformContext) => Promise<void>) {
+  return asyncHandler(async (req, res) => fn(req, res, current(req)));
+}
+
+router.post(['/auth/signup','/auth/register'], asyncHandler(async (req, res) => {
+  const b = bodyObject(req.body);
+  const fullName = text(b.fullName, 'Full name', 2, 160);
+  const userEmail = email(b.email);
+  const password = text(b.password, 'Password', 12, 256);
+  const result = bodyObject(await supabase('/auth/v1/signup', '', {
+    method: 'POST', body: JSON.stringify({ email: userEmail, password, data: { full_name: fullName } }),
+  }));
+  if (!result.access_token) {
+    res.status(202).json({ verificationRequired: true });
+    return;
+  }
+  const ctx=await loadSupabaseContext(String(result.access_token));
+  res.status(201).json({ token:ctx.token, accessToken:ctx.token, refreshToken:result.refresh_token, user:ctx.user, organizations:[] });
+}));
+router.post('/auth/login', asyncHandler(async (req, res) => {
+  const b = bodyObject(req.body);
+  const userEmail = email(b.email);
+  const password = text(b.password, 'Password', 1, 256);
+  const session = bodyObject(await supabase('/auth/v1/token?grant_type=password', '', {
+    method: 'POST', body: JSON.stringify({ email: userEmail, password }),
+  }));
+  const ctx=await loadSupabaseContext(String(session.access_token??''));
+  res.json({ token:ctx.token, accessToken:ctx.token, refreshToken:session.refresh_token, user:ctx.user, organizations:await sessionOrganizations(ctx) });
+}));
+
+router.get(['/me','/auth/me'], authRequired, handle(async (_req, res, ctx) => {
+  const rows = await rest(`profiles?select=id,email,full_name,title,created_at&id=eq.${ctx.user.id}&limit=1`, ctx);
+  const memberships = await rest(`organization_memberships?select=organization_id,role&user_id=eq.${ctx.user.id}&status=eq.active`, ctx);
+  const orgs = Array.isArray(memberships) ? await Promise.all(memberships.map(async item => {
+    const m = item as JsonObject;
+    return { organization: await organization(ctx, String(m.organization_id)), role: m.role };
+  })) : [];
+  res.json({ user:ctx.user, profile: Array.isArray(rows) ? rows[0] ?? null : null, organizations: orgs });
+}));
+router.patch('/me', authRequired, handle(async (req, res, ctx) => {
+  const b = bodyObject(req.body);
+  const patch: JsonObject = {};
+  if (b.fullName !== undefined) patch.full_name = text(b.fullName, 'Full name', 2, 160);
+  if (b.title !== undefined) patch.title = text(b.title, 'Title', 0, 120);
+  if (!Object.keys(patch).length) throw new HttpError(400, 'Provide a profile field to update.');
+  const rows = await rest(`profiles?id=eq.${ctx.user.id}&select=id,email,full_name,title,created_at`, ctx, 'PATCH', patch, 'return=representation');
+  res.json({ profile: Array.isArray(rows) ? rows[0] : null });
+}));
+
+router.get('/organizations', authRequired, handle(async (_req, res, ctx) => {
+  const rows = await rest(`organization_memberships?select=organization_id,role&user_id=eq.${ctx.user.id}&status=eq.active`, ctx);
+  const orgs = Array.isArray(rows) ? await Promise.all(rows.map(async item => {
+    const m = item as JsonObject;
+    return { organization: await organization(ctx, String(m.organization_id)), role: m.role };
+  })) : [];
+  res.json({ organizations: orgs });
+}));
+router.post('/organizations', authRequired, handle(async (req, res, ctx) => {
+  const b = bodyObject(req.body);
+  const name = text(b.name, 'Organization name', 2, 160);
+  const country = text(b.legalCountry, 'Legal country', 2, 80);
+  const primary = oneOf(b.primaryIndustry, 'Primary industry', ['trade','claims','medical','finance'] as const);
+  const enabled = industries(b.enabledIndustries);
+  if (!enabled.includes(primary)) throw new HttpError(400, 'Primary industry must be enabled.');
+  const id = uuid(await rpc('create_organization', ctx, {
+    org_name: name, org_country: country, org_primary_industry: primary, org_enabled_industries: enabled,
+  }), 'Organization ID');
+  res.status(201).json({ organization: await organization(ctx, id), role: 'admin' });
+}));
+router.get('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
+  const id = orgId(req); await loadMembership(ctx, id);
+  res.json({ organization: await organization(ctx, id) });
+}));
+router.get('/organizations/:orgId/workspaces', authRequired, handle(async (req, res, ctx) => {
+  const id = orgId(req); await loadMembership(ctx, id);
+  const o = await organization(ctx, id);
+  const enabled = Array.isArray(o.enabled_industries) ? o.enabled_industries : [];
+  res.json({ workspaces: enabled.map(industry => ({ industry, enabled: true, href: `/workspace/${industry}` })) });
+}));
+router.patch('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
+  const id = orgId(req); await requireRole(ctx, id, ['admin']);
+  const b = bodyObject(req.body); const patch: JsonObject = {};
+  if (b.name !== undefined) patch.name = text(b.name, 'Organization name', 2, 160);
+  if (b.legalCountry !== undefined) patch.legal_country = text(b.legalCountry, 'Legal country', 2, 80);
+  if (b.primaryIndustry !== undefined) patch.primary_industry = oneOf(b.primaryIndustry, 'Primary industry', ['trade','claims','medical','finance'] as const);
+  if (b.enabledIndustries !== undefined) patch.enabled_industries = industries(b.enabledIndustries);
+  if (b.settings !== undefined) {
+    const s = bodyObject(b.settings);
+    if (JSON.stringify(s).length > 12000) throw new HttpError(400, 'Settings are too large.');
+    patch.settings = s;
+  }
+  if (!Object.keys(patch).length) throw new HttpError(400, 'Provide organization settings to update.');
+  const rows = await rest(`organizations?id=eq.${id}&select=*`, ctx, 'PATCH', patch, 'return=representation');
+  res.json({ organization: Array.isArray(rows) ? rows[0] : null });
+}));
+
+router.get('/organizations/:orgId/members', authRequired, handle(async (req, res, ctx) => {
+  const id = orgId(req); await loadMembership(ctx, id);
+  const members = await rest(`organization_memberships?select=id,user_id,role,status,joined_at&organization_id=eq.${id}&status=eq.active&order=joined_at.asc`, ctx);
+  const ids = Array.isArray(members) ? members.map(m => String((m as JsonObject).user_id)) : [];
+  const profiles = ids.length ? await rest(`profiles?select=id,email,full_name,title&id=in.(${ids.join(',')})`, ctx) : [];
+  const map = new Map(Array.isArray(profiles) ? profiles.map(p => [String((p as JsonObject).id),p]) : []);
+  res.json({ members: Array.isArray(members) ? members.map(m => {
+    const row = m as JsonObject; const p = map.get(String(row.user_id)) as JsonObject | undefined;
+    return { membershipId: row.id, userId: row.user_id, role: row.role, status: row.status, joinedAt: row.joined_at,
+      email: p?.email ?? '', fullName: p?.full_name ?? '', title: p?.title ?? '' };
+  }) : [] });
+}));
+router.patch('/organizations/:orgId/members/:membershipId', authRequired, handle(async (req, res, ctx) => {
+  const id=orgId(req);await requireRole(ctx,id,['admin']);
+  const mid=uuid(req.params.membershipId,'Membership ID');const b=bodyObject(req.body);
+  const existing=await rest(`organization_memberships?select=user_id&id=eq.${mid}&organization_id=eq.${id}&limit=1`,ctx);
+  if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Membership not found.');
+  const targetUser=String((existing[0] as JsonObject).user_id);const patch:JsonObject={};
+  if(b.role!==undefined)patch.role=oneOf(b.role,'Role',['admin','supervisor','specialist','operator'] as const);
+  if(b.status!==undefined){
+    const status=oneOf(b.status,'Membership status',['active','suspended'] as const);
+    if(status==='suspended'&&targetUser===ctx.user.id)throw new HttpError(400,'You cannot suspend your own admin membership.');
+    patch.status=status;
+  }
+  if(!Object.keys(patch).length)throw new HttpError(400,'Provide a role or membership status.');
+  const rows=await rest(`organization_memberships?id=eq.${mid}&organization_id=eq.${id}&select=id,user_id,role,status`,ctx,'PATCH',patch,'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Membership not found.');
+  res.json({membership:rows[0]});
+}));
+router.get('/organizations/:orgId/invitations', authRequired, handle(async(req,res,ctx)=>{
+  const id=orgId(req); await requireRole(ctx,id,['admin','supervisor']);
+  const rows=await rest(`organization_invitations?select=id,email,role,status,invited_by,expires_at,created_at&organization_id=eq.${id}&order=created_at.desc`,ctx);
+  res.json({invitations:rows});
+}));
+router.patch('/organizations/:orgId/invitations/:invitationId',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await requireRole(ctx,id,['admin','supervisor']);
+  const invitationId=uuid(req.params.invitationId,'Invitation ID');
+  const rows=await rest(`organization_invitations?id=eq.${invitationId}&organization_id=eq.${id}&status=eq.pending&select=id,status`,ctx,'PATCH',{status:'revoked'},'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Pending invitation not found.');
+  res.json({invitation:rows[0]});
+}));
+router.post('/organizations/:orgId/invitations', authRequired, handle(async(req,res,ctx)=>{
+  const id=orgId(req); await requireRole(ctx,id,['admin','supervisor']);
+  const b=bodyObject(req.body); const target=email(b.email);
+  const role=oneOf(b.role,'Role',['supervisor','specialist','operator'] as const);
+  const inviteToken=crypto.randomBytes(32).toString('base64url');
+  const invitationId=uuid(await rpc('create_org_invitation',ctx,{target_org_id:id,target_email:target,target_role:role,raw_token:inviteToken}),'Invitation ID');
+  res.status(201).json({invitation:{id:invitationId,email:target,role,status:'pending',expiresAt:new Date(Date.now()+7*86400000).toISOString()},acceptanceToken:inviteToken});
+}));
+router.post('/invitations/accept', authRequired, handle(async(req,res,ctx)=>{
+  const b=bodyObject(req.body); const raw=text(b.token,'Invitation token',32,200);
+  const id=uuid(await rpc('accept_org_invitation',ctx,{raw_token:raw}),'Organization ID');
+  res.json({organization:await organization(ctx,id)});
+}));
+
+router.get('/organizations/:orgId/cases', authRequired, handle(async(req,res,ctx)=>{
+  const id=orgId(req); await loadMembership(ctx,id);
+  const rows=await rest(`cases?select=*&organization_id=eq.${id}&order=updated_at.desc&limit=200`,ctx);
+  res.json({cases:rows});
+}));
+router.post('/organizations/:orgId/cases', authRequired, handle(async(req,res,ctx)=>{
+  const id=orgId(req); const role=await loadMembership(ctx,id);
+  if(role==='operator') throw new HttpError(403,'Your role cannot create cases.');
+  const b=bodyObject(req.body);
+  const industry=oneOf(b.industry,'Industry',['trade','claims','medical','finance'] as const);
+  const org=await organization(ctx,id); const enabled=org.enabled_industries as string[];
+  if(!enabled.includes(industry)) throw new HttpError(400,'This industry workspace is not enabled for the organization.');
+  const assigned=b.assignedUserId===undefined||b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');
+  if(assigned) await requireOrganizationMember(ctx,id,assigned);
+  const reference=`EXP-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+  const row={organization_id:id,reference_code:reference,title:text(b.title,'Case title',1,240),industry,
+    workflow_type:text(b.workflowType,'Workflow type',1,120),priority:oneOf(b.priority??'medium','Priority',['low','medium','high','critical'] as const),
+    assigned_user_id:assigned,due_at:parseDate(b.dueDate,'Due date'),jurisdiction:maybeText(b.jurisdiction,'Jurisdiction',120)??'',
+    counterparty_name:maybeText(b.counterpartyName,'Counterparty',160)??'',summary:maybeText(b.summary,'Summary',4000)??'',created_by:ctx.user.id};
+  const rows=await rest('cases?select=*',ctx,'POST',row,'return=representation');
+  const created=Array.isArray(rows)?rows[0] as JsonObject:undefined;
+  if(!created) throw new HttpError(503,'The case could not be saved.');
+  res.status(201).json({caseRecord:created});
+}));
+router.patch('/organizations/:orgId/cases/:caseId', authRequired, handle(async(req,res,ctx)=>{
+  const id=orgId(req); const caseId=uuid(req.params.caseId,'Case ID');
+  const role=await loadMembership(ctx,id); const b=bodyObject(req.body); const patch:JsonObject={};
+  if(b.title!==undefined)patch.title=text(b.title,'Title',1,240);
+  if(b.status!==undefined)patch.status=oneOf(b.status,'Status',['intake','in_review','exception_flagged','awaiting_approval','approved','closed'] as const);
+  if(b.priority!==undefined)patch.priority=oneOf(b.priority,'Priority',['low','medium','high','critical'] as const);
+  if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign cases.');patch.assigned_user_id=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');}
+  if(b.summary!==undefined)patch.summary=text(b.summary,'Summary',0,4000);
+  if(!Object.keys(patch).length)throw new HttpError(400,'Provide case fields to update.');
+  const rows=await rest(`cases?id=eq.${caseId}&organization_id=eq.${id}&select=*`,ctx,'PATCH',patch,'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Case not found.');
+}));
+router.get('/organizations/:orgId/tasks',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await loadMembership(ctx,id);
+  const rows=await rest(`tasks?select=*&organization_id=eq.${id}&order=updated_at.desc&limit=300`,ctx);
+  res.json({tasks:rows});
+}));
+router.post('/organizations/:orgId/tasks',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);const role=await loadMembership(ctx,id);if(role==='operator')throw new HttpError(403,'Your role cannot create tasks.');
+  const b=bodyObject(req.body);const caseId=b.caseId===undefined||b.caseId===null?null:uuid(b.caseId,'Case ID');
+  const assigned=b.assignedUserId===undefined||b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');
+  if(assigned) await requireOrganizationMember(ctx,id,assigned);
+  const row={organization_id:id,case_id:caseId,title:text(b.title,'Task title',1,240),description:maybeText(b.description,'Description',4000)??'',
+    status:oneOf(b.status??'todo','Status',['todo','in_progress','blocked','completed'] as const),
+    priority:oneOf(b.priority??'medium','Priority',['low','medium','high','critical'] as const),
+    assigned_user_id:assigned,due_at:parseDate(b.dueDate,'Due date'),requires_human_approval:b.requiresHumanApproval===true,created_by:ctx.user.id};
+  const rows=await rest('tasks?select=*',ctx,'POST',row,'return=representation');const created=Array.isArray(rows)?rows[0] as JsonObject:undefined;
+  if(!created)throw new HttpError(503,'The task could not be saved.');
+}));
+router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);const taskId=uuid(req.params.taskId,'Task ID');const role=await loadMembership(ctx,id);const b=bodyObject(req.body);const patch:JsonObject={};
+  if(b.status!==undefined)patch.status=oneOf(b.status,'Status',['todo','in_progress','blocked','completed'] as const);
+  if(b.title!==undefined&&role!=='operator')patch.title=text(b.title,'Title',1,240);
+  if(b.description!==undefined&&role!=='operator')patch.description=text(b.description,'Description',0,4000);
+  if(b.priority!==undefined&&role!=='operator')patch.priority=oneOf(b.priority,'Priority',['low','medium','high','critical'] as const);
+  if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign tasks.');patch.assigned_user_id=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');}
+  if(!Object.keys(patch).length)throw new HttpError(400,'Provide task fields to update.');
+  if(role==='operator'){
+    if(Object.keys(patch).some(key=>key!=='status'))throw new HttpError(403,'Operators can only update task status.');
+    await rpc('update_assigned_task_status',ctx,{target_org_id:id,target_task_id:taskId,target_status:patch.status});
+    const selected=await rest(`tasks?id=eq.${taskId}&organization_id=eq.${id}&select=*`,ctx);
+    if(!Array.isArray(selected)||!selected.length)throw new HttpError(404,'Task not found.');
+    res.json({task:selected[0]}); return;
+  }
+  const rows=await rest(`tasks?id=eq.${taskId}&organization_id=eq.${id}&select=*`,ctx,'PATCH',patch,'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Task not found.');
+  res.json({task:rows[0]});
+}));
+
+router.get('/organizations/:orgId/documents',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await loadMembership(ctx,id);
+  const rows=await rest(`documents?select=id,organization_id,case_id,industry,file_name,media_type,byte_size,current_version,scan_status,uploaded_by,created_at,updated_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
+  res.json({documents:rows});
+}));
+const allowedMime=new Set(['application/pdf','image/png','image/jpeg','text/plain','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'application/octet-stream',limit:'20mb'}),handle(async(req,res,ctx)=>{
+  const id=orgId(req);await requireRole(ctx,id,['admin','supervisor','specialist']);
+  if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
+  const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
+  if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
+  const b=bodyObject(req.query);
+  const org=await organization(ctx,id);const industry=oneOf(b.industry??org.primary_industry,'Industry',['trade','claims','medical','finance'] as const);
+  if(!(org.enabled_industries as string[]).includes(industry))throw new HttpError(400,'This industry workspace is not enabled.');
+  const caseId=b.caseId?uuid(b.caseId,'Case ID'):null;
+  const documentId=crypto.randomUUID();const versionId=crypto.randomUUID();
+  const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
+  const storageKey=`${id}/${documentId}/v1-${versionId}`;
+  await storageUpload(ctx,storageKey,mime,req.body);
+  await rpc('register_document_upload',ctx,{target_org_id:id,target_document_id:documentId,target_case_id:caseId,
+    target_industry:industry,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
+    target_checksum:checksum,target_storage_key:storageKey,target_version_id:versionId});
+  res.status(201).json({document:{id:documentId,organizationId:id,fileName:name,mediaType:mime,sizeBytes:req.body.length,version:1,scanStatus:'pending'}});
+}));
+router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,express.raw({type:'application/octet-stream',limit:'20mb'}),handle(async(req,res,ctx)=>{
+  const id=orgId(req);const documentId=uuid(req.params.documentId,'Document ID');
+  await requireRole(ctx,id,['admin','supervisor','specialist']);
+  if(!Buffer.isBuffer(req.body)||req.body.length===0)throw new HttpError(400,'Upload a non-empty file.');
+  const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
+  if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
+  const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
+  const existing=await rest(`documents?select=id,current_version&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
+  if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
+  const versionId=crypto.randomUUID();const storageKey=`${id}/${documentId}/v-${versionId}`;
+  const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
+  await storageUpload(ctx,storageKey,mime,req.body);
+  const nextVersion=await rpc('register_document_version',ctx,{target_org_id:id,target_document_id:documentId,
+    target_version_id:versionId,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
+    target_checksum:checksum,target_storage_key:storageKey});
+  res.status(201).json({documentId,version:nextVersion,scanStatus:'pending',fileName:name});
+}));
+router.get('/organizations/:orgId/documents/:documentId/access',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);const documentId=uuid(req.params.documentId,'Document ID');await loadMembership(ctx,id);
+  const rows=await rest(`documents?select=storage_key,scan_status&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Document not found.');
+  const doc=rows[0] as JsonObject;if(doc.scan_status!=='clean')throw new HttpError(423,'Document access is locked until its security scan succeeds.');
+  const signed=bodyObject(await supabase(`/storage/v1/object/sign/expertos-documents/${storagePath(String(doc.storage_key))}`,ctx.token,{method:'POST',body:JSON.stringify({expiresIn:60})}));
+  const path=String(signed.signedURL??'');
+  res.json({url:path.startsWith('/')?`${supabaseUrl()}${path}`:path,expiresInSeconds:60});
+}));
+function storagePath(key:string):string{return key.split('/').map(encodeURIComponent).join('/');}
+async function storageUpload(ctx:PlatformContext,key:string,mime:string,data:Buffer):Promise<void>{
+  const uploadBody=new Uint8Array(data.byteLength);
+  uploadBody.set(data);
+  let response: globalThis.Response;
+  try {
+    response=await fetch(`${supabaseUrl()}/storage/v1/object/expertos-documents/${storagePath(key)}`,{
+      method:'POST',headers:{apikey:anonKey(),Authorization:`Bearer ${ctx.token}`,'Content-Type':mime,'x-upsert':'false'},body:uploadBody,signal:AbortSignal.timeout(30000)
+    });
+  } catch { throw new HttpError(503,'Private document storage is temporarily unavailable.'); }
+  if(!response.ok)throw new HttpError(response.status===413?413:response.status===415?415:response.status===409?409:403,'Private document upload failed.');
+}
+function parseDate(v:unknown,label:string):string|null{
+  if(v===undefined||v===null||v==='')return null;
+  if(typeof v!=='string'||!Number.isFinite(Date.parse(v)))throw new HttpError(400,`${label} is invalid.`);
+  return new Date(v).toISOString();
+}
+
+router.get('/organizations/:orgId/reviews',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await loadMembership(ctx,id);
+  const rows=await rest(`human_reviews?select=*&organization_id=eq.${id}&order=requested_at.desc&limit=200`,ctx);
+  res.json({reviews:rows});
+}));
+router.post('/organizations/:orgId/reviews',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await loadMembership(ctx,id);const b=bodyObject(req.body);
+  const row={organization_id:id,case_id:b.caseId?uuid(b.caseId,'Case ID'):null,task_id:b.taskId?uuid(b.taskId,'Task ID'):null,
+    requested_by:ctx.user.id,assigned_reviewer_id:b.assignedReviewerId?uuid(b.assignedReviewerId,'Reviewer ID'):null,
+    summary:text(b.summary,'Review summary',1,3000),proposed_resolution:maybeText(b.proposedResolution,'Proposed resolution',3000)??'',
+    evidence:Array.isArray(b.evidence)?b.evidence.slice(0,50):[]};
+  const rows=await rest('human_reviews?select=*',ctx,'POST',row,'return=representation');const review=Array.isArray(rows)?rows[0] as JsonObject:undefined;
+  if(!review)throw new HttpError(503,'The review could not be saved.');
+}));
+router.patch('/organizations/:orgId/reviews/:reviewId',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);const reviewId=uuid(req.params.reviewId,'Review ID');await requireRole(ctx,id,['admin','supervisor']);
+  const b=bodyObject(req.body);const status=oneOf(b.status,'Review status',['approved','approved_with_edits','rejected'] as const);
+  const rows=await rest(`human_reviews?id=eq.${reviewId}&organization_id=eq.${id}&status=eq.pending&select=*`,ctx,'PATCH',{
+    status,reviewed_by:ctx.user.id,reviewed_at:new Date().toISOString(),
+    decision_rationale:text(b.decisionRationale,'Decision rationale',1,3000),
+    corrected_resolution:maybeText(b.correctedResolution,'Corrected resolution',3000)??null,
+  },'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Pending review not found.');
+}));
+router.get('/organizations/:orgId/audit-events',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await requireRole(ctx,id,['admin','supervisor']);
+  const rows=await rest(`audit_events?select=id,organization_id,actor_user_id,action,entity_type,entity_id,request_id,metadata,created_at&organization_id=eq.${id}&order=created_at.desc&limit=200`,ctx);
+  res.json({events:rows});
+}));
+router.get('/organizations/:orgId/notifications',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await loadMembership(ctx,id);
+  const rows=await rest(`notifications?select=id,organization_id,user_id,kind,title,body,resource_type,resource_id,read_at,created_at&organization_id=eq.${id}&user_id=eq.${ctx.user.id}&order=created_at.desc&limit=100`,ctx);
+  res.json({notifications:rows});
+}));
+router.patch('/organizations/:orgId/notifications/:notificationId',authRequired,handle(async(req,res,ctx)=>{
+  const id=orgId(req);await loadMembership(ctx,id);const notificationId=uuid(req.params.notificationId,'Notification ID');
+  const b=bodyObject(req.body);const read=b.read;
+  if(typeof read!=='boolean')throw new HttpError(400,'Read must be true or false.');
+  const rows=await rest(`notifications?id=eq.${notificationId}&organization_id=eq.${id}&user_id=eq.${ctx.user.id}&select=id,read_at`,ctx,'PATCH',{read_at:read?new Date().toISOString():null},'return=representation');
+  if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Notification not found.');
+  res.json({notification:rows[0]});
+}));
+
+export const platformRouter = router;
+
+export function platformErrorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+  if (res.headersSent) return;
+  if (err instanceof HttpError) { res.status(err.status).json({error:err.message}); return; }
+  const status = typeof err === 'object' && err !== null && 'status' in err && Number.isInteger((err as {status?:unknown}).status)
+    ? Number((err as {status:number}).status) : 500;
+  const message = status===413 ? 'The upload exceeds the 20 MB limit.' : status===400 ? 'The request body is invalid.' : 'The request could not be completed.';
+  res.status(status>=500?500:status).json({error:message});
+}
