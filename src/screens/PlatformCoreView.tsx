@@ -123,13 +123,59 @@ export function PlatformCoreView(){
    {error&&<p className="pc-error">{error}</p>}{notice&&<p className="pc-notice">{notice}</p>}<button className="pc-link" onClick={leave}>Sign out</button>
  </section></main>;
 
- return <div className="pc-shell"><aside className="pc-sidebar"><div className="pc-brand"><b>E</b><div><strong>EXPERTOS</strong><small>AI expert workforce</small></div></div>
-  <label className="pc-picker">ORGANIZATION{orgPicker}</label><p className="pc-kicker">WORKSPACE</p><nav>{nav.map(item=><button key={item.id} className={tab===item.id?'active':''} onClick={()=>setTab(item.id)}>{item.label}</button>)}</nav>
-  <div className="pc-user"><strong>{profile?.fullName||profile?.email}</strong><small>{role}</small><button className="pc-link" onClick={leave}>Sign out</button></div></aside>
-  <main className="pc-main"><header className="pc-header"><div><p className="pc-kicker">{org.name} · {titles[tab as Industry]??'SHARED PLATFORM'}</p><h1>{nav.find(i=>i.id===tab)?.label??'Workspace'}</h1></div><span className="pc-role">{role}</span></header>
+ return <div className={"pc-shell"+(sidebarCollapsed?" is-collapsed":"")}>
+  {mobileNavOpen&&<button className="pc-sidebar-backdrop" aria-label="Close navigation" onClick={()=>setMobileNavOpen(false)}/>}
+  <aside className={"pc-sidebar"+(mobileNavOpen?" is-open":"")}>
+   <div className="pc-brand"><b>E</b><div><strong>EXPERTOS</strong><small>Intelligence platform</small></div></div>
+   <div className="pc-side-workspace"><span className="pc-side-label">WORKSPACE</span><div className="pc-side-org">{org.name}</div></div>
+   <p className="pc-kicker pc-nav-label">PLATFORM</p>
+   <nav aria-label="Main navigation">{nav.map(item=>{const Icon=navIcons[item.id]??LayoutDashboard;return <button key={item.id} title={item.label} aria-current={tab===item.id?'page':undefined} className={tab===item.id?'active':''} onClick={()=>goTo(item.id)}><Icon size={18} strokeWidth={1.8}/><span>{item.label}</span></button>})}</nav>
+   <div className="pc-sidebar-bottom"><div className="pc-security-note"><ShieldCheck size={16}/><span>Private by design</span></div><div className="pc-user"><span className="pc-avatar">{String(profile?.fullName||profile?.email||'U').slice(0,1).toUpperCase()}</span><div className="pc-user-copy"><strong>{profile?.fullName||profile?.email}</strong><small>{role}</small></div><button className="pc-icon-button" aria-label="Sign out" title="Sign out" onClick={leave}><LogOut size={17}/></button></div></div>
+  </aside>
+  <div className="pc-content">
+   <header className="pc-topbar">
+    <div className="pc-topbar-left"><button className="pc-icon-button pc-collapse-toggle" aria-label={sidebarCollapsed?'Expand sidebar':'Collapse sidebar'} onClick={()=>setSidebarCollapsed(v=>!v)}>{sidebarCollapsed?<PanelLeftOpen size={18}/>:<PanelLeftClose size={18}/>}</button><button className="pc-icon-button pc-mobile-toggle" aria-label="Open navigation" onClick={()=>setMobileNavOpen(true)}><Menu size={19}/></button><div className="pc-breadcrumb"><span>{org.name}</span><ChevronRight size={15}/><strong>{tabTitle}</strong></div></div>
+    <div className="pc-topbar-actions">
+     <label className="pc-workspace-switcher"><Building2 size={16}/><span className="sr-only">Workspace</span>{orgPicker}</label>
+     <div className="pc-search-wrap"><div className="pc-search"><Search size={17}/><input type="search" aria-label="Search cases, tasks, documents and workspaces" placeholder="Search anything…" value={searchValue} onChange={e=>setSearchValue(e.target.value)} onKeyDown={e=>{if(e.key==='Escape')setSearchValue('')}}/><kbd>⌘ K</kbd></div>
+      {searchTerm&&<div className="pc-search-results" role="listbox" aria-label="Search results">{searchResults.length?searchResults.map(item=><button role="option" aria-selected="false" key={item.tab+item.id} onClick={()=>{goTo(item.tab);setSearchValue('')}}><span><strong>{item.label}</strong><small>{item.detail}</small></span><ChevronRight size={15}/></button>):<p>No matching workspaces or records.</p>}</div>}
+     </div>
+     <button className={"pc-icon-button"+((records.notifications??[]).some(n=>!n.readAt)?" has-unread":"")} aria-label="Notifications" title="Notifications" onClick={()=>goTo('notifications')}><Bell size={18}/>{(records.notifications??[]).some(n=>!n.readAt)&&<i/>}</button>
+     <div className="pc-help-wrap"><button className="pc-icon-button" aria-label="Help and safety" aria-expanded={helpOpen} title="Help and safety" onClick={()=>setHelpOpen(v=>!v)}><CircleHelp size={18}/></button>{helpOpen&&<div className="pc-help-popover"><strong>Workspace guidance</strong><p>AI findings are advisory. Confirm important details against source documents and use the human review queue for decisions.</p><small>Documents and records stay within this organization.</small></div>}</div>
+     <button className="pc-profile-button" onClick={()=>goTo('settings')} title="Profile and settings"><span className="pc-avatar">{String(profile?.fullName||profile?.email||'U').slice(0,1).toUpperCase()}</span><span><strong>{profile?.fullName||profile?.email}</strong><small>{role}</small></span><ChevronRight size={15}/></button>
+    </div>
+   </header>
+   <main className="pc-main"><div className="pc-page-heading"><div><p className="pc-kicker">{tab==='overview'?'YOUR ORGANIZATION':'EXPERTOS · '+(industries.includes(tab as Industry)?'INDUSTRY WORKSPACE':'SHARED PLATFORM')}</p><h1>{tab==='overview'?'Welcome back, '+String(profile?.fullName||'').split(' ')[0]:tabTitle}</h1><p>{tab==='overview'?'Here’s what’s happening across your workspace today.':tab==='improve'?'Measure and improve quality with reviewed feedback and controlled releases.':tab==='reviews'?'Resolve decisions with accountable human review.':tab==='documents'?'Manage private files and version history across your organization.':'Manage '+tabTitle.toLowerCase()+' in '+org.name+'.'}</p></div><span className="pc-role">{role}</span></div>
    {error&&<p className="pc-error pc-banner" role="alert">{error}<button onClick={()=>setError('')}>Dismiss</button></p>}{notice&&<p className="pc-notice pc-banner" role="status">{notice}<button onClick={()=>setNotice('')}>Dismiss</button></p>}
    {busy&&<p className="pc-muted" role="status">Updating…</p>}
-   {tab==='overview'&&<><section className="pc-stats">{[['Open cases',(records.cases??[]).filter(x=>x.status!=='closed').length],['Active tasks',(records.tasks??[]).filter(x=>x.status!=='completed').length],['Pending reviews',(records.reviews??[]).filter(x=>x.status==='pending').length],['Unread notices',(records.notifications??[]).filter(x=>!x.readAt).length]].map(([k,v])=><article className="pc-card pc-stat" key={String(k)}><span>{k}</span><strong>{v}</strong></article>)}</section><section className="pc-card"><h2>Industry workspaces</h2><div className="pc-workspaces">{nav.filter(i=>industries.includes(i.id as Industry)).map(i=><button key={i.id} onClick={()=>setTab(i.id)}><strong>{i.label}</strong><span>Open workspace →</span></button>)}</div></section><section className="pc-card"><h2>Recent cases</h2><CaseTable rows={(records.cases??[]).slice(0,8)}/></section></>}
+   {tab==='overview'&&<div className="pc-overview">
+    <section className="pc-welcome"><div><span className="pc-live-dot"/> <span>LIVE WORKSPACE</span><p>One clear view of your team’s work, decisions and documents.</p></div><button className="pc-primary" onClick={()=>goTo('cases')}><span>＋</span> Create a case</button></section>
+    <section className="pc-stats" aria-label="Workspace overview">
+     {[
+      {label:'Active cases',value:(records.cases??[]).filter(x=>x.status!=='closed').length,detail:'Open across all industries',Icon:FolderKanban,tone:'teal'},
+      {label:'Open tasks',value:(records.tasks??[]).filter(x=>x.status!=='completed').length,detail:'Work in progress',Icon:ListTodo,tone:'blue'},
+      {label:'Pending approvals',value:(records.reviews??[]).filter(x=>x.status==='pending').length,detail:'Waiting for human review',Icon:CheckCircle2,tone:'amber'},
+      {label:'Private documents',value:(records.documents??[]).length,detail:'Stored in this workspace',Icon:FileText,tone:'violet'},
+      {label:'Validation pass rate',value:validationPassRate===null?'—':validationPassRate+'%',detail:runSampleCount?runSampleCount+' AI runs · no high-severity findings':'No AI run data yet',Icon:ShieldCheck,tone:'green'}
+     ].map(metric=><article className="pc-card pc-stat" key={metric.label}><div className={'pc-stat-icon tone-'+metric.tone}><metric.Icon size={18}/></div><div className="pc-stat-copy"><span>{metric.label}</span><strong>{metric.value}</strong><small>{metric.detail}</small></div></article>)}
+    </section>
+    <div className="pc-overview-grid">
+     <section className="pc-card pc-workspace-panel"><div className="pc-section-heading"><div><span className="pc-kicker">BUILT FOR YOUR INDUSTRY</span><h2>Industry workspaces</h2></div></div><div className="pc-workspaces">{nav.filter(i=>industries.includes(i.id as Industry)).map(i=>{const Icon=navIcons[i.id]??Globe2;return <button data-industry={i.id} key={i.id} onClick={()=>goTo(i.id)}><span className="pc-industry-icon"><Icon size={19}/></span><span><strong>{i.label}</strong><small>Cases · documents · expert workflows</small></span><ChevronRight size={16}/></button>})}</div></section>
+     <section className="pc-card pc-priority-panel"><div className="pc-section-heading"><div><span className="pc-kicker">YOUR NEXT ACTIONS</span><h2>Priority tasks</h2></div><button className="pc-text-button" onClick={()=>goTo('tasks')}>View tasks <ChevronRight size={14}/></button></div>
+      {(records.tasks??[]).filter(task=>task.status!=='completed').slice(0,4).length?<div className="pc-priority-list">{(records.tasks??[]).filter(task=>task.status!=='completed').slice(0,4).map(task=><button key={task.id} onClick={()=>goTo('tasks')}><span className="pc-task-mark"><ListTodo size={16}/></span><span><strong>{task.title}</strong><small>{text(task.priority)} priority · due {date(task.dueAt)}</small></span><ChevronRight size={15}/></button>)}</div>:<div className="pc-empty">You’re all caught up. New tasks will appear here.</div>}
+     </section>
+    </div>
+    <div className="pc-overview-grid pc-overview-lower">
+     <section className="pc-card"><div className="pc-section-heading"><div><span className="pc-kicker">RECENT</span><h2>Recent cases</h2></div><button className="pc-text-button" onClick={()=>goTo('cases')}>All cases <ChevronRight size={14}/></button></div><CaseTable rows={(records.cases??[]).slice(0,6)}/></section>
+     <section className="pc-card"><div className="pc-section-heading"><div><span className="pc-kicker">UPDATES</span><h2>Recent activity</h2></div><Activity size={17}/></div><div className="pc-activity-list">{[
+      ...(records.notifications??[]).slice(0,3).map(n=>({id:String(n.id),title:String(n.title??'Notification'),detail:String(n.body??'Workspace update'),time:n.createdAt,Icon:Bell})),
+      ...(records.documents??[]).slice(0,2).map(d=>({id:String(d.id),title:String(d.fileName??'Document uploaded'),detail:text(d.industry)+' · '+text(d.scanStatus),time:d.createdAt,Icon:FileText})),
+      ...(records.cases??[]).slice(0,2).map(x=>({id:String(x.id),title:String(x.title??'Case updated'),detail:String(x.referenceCode??'Case')+' · '+text(x.status),time:x.updatedAt,Icon:FolderKanban}))
+     ].sort((a,b)=>new Date(String(b.time??0)).getTime()-new Date(String(a.time??0)).getTime()).slice(0,5).map(item=><div key={item.id}><span className="pc-activity-icon"><item.Icon size={15}/></span><span><strong>{item.title}</strong><small>{item.detail}</small></span><time>{date(item.time)}</time></div>)}
+     {!(records.notifications?.length||records.documents?.length||records.cases?.length)&&<div className="pc-empty">Activity will appear here as your team works.</div>}
+     </div></section>
+    </div>
+   </div>}
    {industries.includes(tab as Industry)&&<IndustryWorkspace orgId={orgId} industry={tab as Industry} role={role} cases={records.cases??[]}/>}
    {tab==='cases'&&<section className="pc-card"><h2>Organization cases</h2>
     {role!=='operator'&&<form className="pc-inline" onSubmit={e=>{e.preventDefault();void action(()=>platformApi.createCase(orgId,{title:caseTitle,industry:caseIndustry,workflowType:'intake',priority:'medium'}),'Case created.').then(()=>setCaseTitle(''));}}><input placeholder="Case title" required value={caseTitle} onChange={e=>setCaseTitle(e.target.value)}/><select value={caseIndustry} onChange={e=>setCaseIndustry(e.target.value as Industry)}>{org.enabledIndustries.map((i:Industry)=><option key={i} value={i}>{titles[i]}</option>)}</select><button className="pc-primary">Create case</button></form>}
@@ -143,8 +189,9 @@ export function PlatformCoreView(){
    {tab==='settings'&&<section className="pc-card"><h2>Profile and organization settings</h2><form className="pc-settings" onSubmit={e=>{e.preventDefault();void action(()=>platformApi.updateProfile({fullName:profileName,title:profileTitle}),'Profile saved.');}}><label>Email<input disabled value={profile?.email??''}/></label><label>Full name<input required minLength={2} maxLength={160} value={profileName} onChange={e=>setProfileName(e.target.value)}/></label><label>Job title<input maxLength={120} value={profileTitle} onChange={e=>setProfileTitle(e.target.value)}/></label><button className="pc-secondary">Save profile</button></form><form className="pc-settings" onSubmit={e=>{e.preventDefault();void action(()=>platformApi.updateOrganization(orgId,{name,legalCountry:country}),'Organization settings saved.');}}><label>Organization name<input disabled={role!=='admin'} required value={name} onChange={e=>setName(e.target.value)}/></label><label>Legal country<input disabled={role!=='admin'} required value={country} onChange={e=>setCountry(e.target.value)}/></label><button className="pc-secondary" disabled={role!=='admin'}>Save organization settings</button></form></section>}
    {tab==='improve'&&<ImprovementWorkspace orgId={orgId} role={role}/>}
    {tab==='audit'&&<section className="pc-card"><h2>Organization audit events</h2><DataTable rows={records.audit??[]} columns={['action','entityType','entityId','actorUserId','createdAt']}/></section>}
-   <footer className="pc-footer">Tenant boundaries are checked by API membership rules and PostgreSQL row-level security.</footer>
-  </main>
+   <footer className="pc-footer"><ShieldCheck size={14}/> Tenant boundaries are enforced by the API and PostgreSQL row-level security.</footer>
+   </main>
+  </div>
  </div>;
 }
 function CaseTable({rows}:{rows:Row[]}){
