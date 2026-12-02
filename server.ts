@@ -13,7 +13,7 @@ import { platformErrorHandler, platformRouter } from './server/platform/coreRout
 async function startServer() {
   const app = express();
 
-  app.use(express.json({ limit: '20mb' }));
+  app.use(express.json({ limit: '20mb', verify: (req, _res, body) => { (req as typeof req & { rawBody?: Buffer }).rawBody = Buffer.from(body); } }));
   app.use(express.urlencoded({ extended: true, limit: '20mb' }));
 
   app.get('/api/health', (_req, res) => {
