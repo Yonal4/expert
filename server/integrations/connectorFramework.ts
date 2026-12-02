@@ -8,8 +8,9 @@ export interface ConnectorAdapter {
  readonly provider:IntegrationProvider;
  readonly allowedScopes:readonly string[];
  readonly requiredScopes:readonly string[];
- buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[]}):string;
- exchangeCode(input:{code:string;redirectUri:string}):Promise<OAuthTokens>;
+ readonly supportsPkce:boolean;
+ buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string}):string;
+ exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string}):Promise<OAuthTokens>;
  refreshTokens(input:{refreshToken:string;signal?:AbortSignal}):Promise<OAuthTokens>;
  revoke(input:OAuthTokens):Promise<void>;
  verifyWebhook(input:{headers:Record<string,string|undefined>;body:Buffer}):Promise<{deliveryId:string}>;
