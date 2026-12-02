@@ -405,15 +405,15 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   const b=bodyObject(req.query);
   const org=await organization(ctx,id);const industry=oneOf(b.industry??org.primary_industry,'Industry',['trade','claims','medical','finance'] as const);
   if(!(org.enabled_industries as string[]).includes(industry))throw new HttpError(400,'This industry workspace is not enabled.');
-  if(industry==='medical'&&!healthcarePrivacyVerified(id))throw new HttpError(403,'Medical billing uploads are blocked until verified healthcare privacy controls are configured for this organization.');
+  if(industry==='medical'&&!await healthcarePrivacyVerified(ctx,id))throw new HttpError(403,'Medical billing uploads are blocked until verified healthcare privacy controls are configured for this organization.');
   const caseId=b.caseId?uuid(b.caseId,'Case ID'):null;
   const documentId=crypto.randomUUID();const versionId=crypto.randomUUID();
   const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
   const storageKey=`${id}/${documentId}/v1-${versionId}`;
-  await storageUpload(ctx,storageKey,mime,req.body);
   await rpc('register_document_upload',ctx,{target_org_id:id,target_document_id:documentId,target_case_id:caseId,
     target_industry:industry,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
     target_checksum:checksum,target_storage_key:storageKey,target_version_id:versionId});
+  await storageUpload(ctx,storageKey,mime,req.body);
   res.status(201).json({document:{id:documentId,organizationId:id,fileName:name,mediaType:mime,sizeBytes:req.body.length,version:1,scanStatus:'pending'}});
 }));
 router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,express.raw({type:'application/octet-stream',limit:'20mb'}),handle(async(req,res,ctx)=>{
@@ -425,13 +425,13 @@ router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,
   const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
   const existing=await rest(`documents?select=id,current_version,industry&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
   if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
-  if((existing[0] as JsonObject).industry==='medical'&&!healthcarePrivacyVerified(id))throw new HttpError(403,'Medical document versions are blocked until verified healthcare privacy controls are configured for this organization.');
+  if((existing[0] as JsonObject).industry==='medical'&&!await healthcarePrivacyVerified(ctx,id))throw new HttpError(403,'Medical document versions are blocked until verified healthcare privacy controls are configured for this organization.');
   const versionId=crypto.randomUUID();const storageKey=`${id}/${documentId}/v-${versionId}`;
   const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
-  await storageUpload(ctx,storageKey,mime,req.body);
   const nextVersion=await rpc('register_document_version',ctx,{target_org_id:id,target_document_id:documentId,
     target_version_id:versionId,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
     target_checksum:checksum,target_storage_key:storageKey});
+  await storageUpload(ctx,storageKey,mime,req.body);
   res.status(201).json({documentId,version:nextVersion,scanStatus:'pending',fileName:name});
 }));
 router.get('/organizations/:orgId/documents/:documentId/access',authRequired,handle(async(req,res,ctx)=>{
@@ -508,8 +508,9 @@ router.patch('/organizations/:orgId/notifications/:notificationId',authRequired,
 const industryTables: Record<IndustryId,string> = {
   trade:'trade_shipments', claims:'insurance_claim_workflows', medical:'medical_billing_workflows', finance:'finance_workpapers'
 };
-function healthcarePrivacyVerified(org:string):boolean {
-  return (process.env.HEALTHCARE_PRIVACY_VERIFIED_ORG_IDS??'').split(',').map(x=>x.trim()).filter(Boolean).includes(org);
+async function healthcarePrivacyVerified(ctx:PlatformContext,org:string):Promise<boolean> {
+  try { return (await rpc('healthcare_privacy_is_verified',ctx,{target_org_id:org}))===true; }
+  catch { return false; }
 }
 function domainFieldMap(industry:IndustryId):Record<string,string> {
   if(industry==='trade')return {workflowStage:'workflow_stage',shipmentReference:'shipment_reference',purchaseOrderNumber:'purchase_order_number',
@@ -531,7 +532,7 @@ async function industryCase(ctx:PlatformContext,org:string,caseId:string,industr
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Case not found.');
   const row=rows[0] as JsonObject;if(row.industry!==industry)throw new HttpError(400,'Case industry does not match this workspace.');
   const o=await organization(ctx,org);if(!(o.enabled_industries as string[]).includes(industry))throw new HttpError(403,'This industry workspace is not enabled.');
-  if(industry==='medical'&&!healthcarePrivacyVerified(org))throw new HttpError(403,'Medical billing is blocked until verified healthcare privacy controls are configured for this organization.');
+  if(industry==='medical'&&!await healthcarePrivacyVerified(ctx,org))throw new HttpError(403,'Medical billing is blocked until verified healthcare privacy controls are configured for this organization.');
   return row;
 }
 router.get('/organizations/:orgId/industries/:industry/cases/:caseId',authRequired,handle(async(req,res,ctx)=>{
