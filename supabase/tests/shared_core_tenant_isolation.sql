@@ -96,7 +96,7 @@ values(current_setting('test.org_a')::uuid,'synthetic reviewed controls referenc
 select set_config('request.jwt.claims',
   '{"sub":"10000000-0000-4000-8000-000000000001","email":"admin-a@example.test","role":"authenticated"}',true);
 set local role authenticated;
-do $
+do $$
 begin
   if not public.healthcare_privacy_is_verified(current_setting('test.org_a')::uuid) then
     raise exception 'active healthcare verification was not recognized';
@@ -104,7 +104,7 @@ begin
   if (select count(*) from public.cases where id='20000000-0000-4000-8000-000000000003') <> 1 then
     raise exception 'verified organization could not access its medical case';
   end if;
-end $;
+end $$;
 reset role;
 select set_config('request.jwt.claims',
   '{"sub":"10000000-0000-4000-8000-000000000003","email":"operator-a@example.test","role":"authenticated"}',true);
