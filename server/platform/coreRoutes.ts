@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { INDUSTRY_MODULES, runIndustryRules, validateIndustryPayload, type IndustrySourceDocument } from '../../shared/industryDomains';
 import type { IndustryId } from '../../shared/types';
-import { fromContractIndustry, toContractIndustry } from '../../shared/intelligenceContract';
+import { toContractIndustry } from '../../shared/intelligenceContract';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 
 type JsonObject = Record<string, unknown>;
@@ -405,6 +405,7 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   const b=bodyObject(req.query);
   const org=await organization(ctx,id);const industry=oneOf(b.industry??org.primary_industry,'Industry',['trade','claims','medical','finance'] as const);
   if(!(org.enabled_industries as string[]).includes(industry))throw new HttpError(400,'This industry workspace is not enabled.');
+  if(industry==='medical'&&!healthcarePrivacyVerified(id))throw new HttpError(403,'Medical billing uploads are blocked until verified healthcare privacy controls are configured for this organization.');
   const caseId=b.caseId?uuid(b.caseId,'Case ID'):null;
   const documentId=crypto.randomUUID();const versionId=crypto.randomUUID();
   const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
@@ -422,8 +423,9 @@ router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,
   const mime=(req.headers['x-file-media-type']??'').toString().toLowerCase().split(';')[0];
   if(!allowedMime.has(mime))throw new HttpError(415,'This file type is not allowed.');
   const name=text(req.headers['x-file-name'],'File name',1,255).replace(/[\\/\0-\x1f]/g,'_');
-  const existing=await rest(`documents?select=id,current_version&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
+  const existing=await rest(`documents?select=id,current_version,industry&organization_id=eq.${id}&id=eq.${documentId}&limit=1`,ctx);
   if(!Array.isArray(existing)||!existing.length)throw new HttpError(404,'Document not found.');
+  if((existing[0] as JsonObject).industry==='medical'&&!healthcarePrivacyVerified(id))throw new HttpError(403,'Medical document versions are blocked until verified healthcare privacy controls are configured for this organization.');
   const versionId=crypto.randomUUID();const storageKey=`${id}/${documentId}/v-${versionId}`;
   const checksum=crypto.createHash('sha256').update(req.body).digest('hex');
   await storageUpload(ctx,storageKey,mime,req.body);
@@ -617,12 +619,13 @@ router.post('/organizations/:orgId/industries/:industry/cases/:caseId/analyze',a
     const row=value as JsonObject;return{id:String(row.id),title:String(row.title),jurisdiction:String(row.jurisdiction),sourceReference:String(row.source_reference),content:String(row.content)};
   }):[];
   const checks=runIndustryRules(industry,ruleDocs);
-  const result=await runSharedIntelligencePipeline({
+  let result: Awaited<ReturnType<typeof runSharedIntelligencePipeline>>;
+  try { result=await runSharedIntelligencePipeline({
     industry:toContractIndustry(industry),taskType,jurisdiction:jurisdiction.toUpperCase()==='UNSPECIFIED'?null:jurisdiction,
     userPrompt:text(b.userPrompt??'Review this case using the selected workflow.', 'Workflow instructions',1,3000),
     documents,approvedKnowledge,
     deterministicValidations:checks.map(x=>({ruleId:x.ruleId,ruleTitle:x.title,severity:x.severity,message:x.message}))
-  });
+  }); } catch { throw new HttpError(503,'Industry AI service is unavailable or its response could not be validated.'); }
   const output={...result.output,human_review_required:true,
     escalation_reason:result.output.escalation_reason??'Industry AI suggestions require review by an authorized employee.'};
   if(!result.contractValidation.valid)throw new HttpError(502,'AI output did not meet the required response contract.');
