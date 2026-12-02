@@ -744,8 +744,14 @@ router.patch('/organizations/:orgId/improvement/feedback/:feedbackId',authRequir
   const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
   const feedbackId=uuid(req.params.feedbackId,'Feedback ID');
   const parsed=FeedbackReviewSchema.safeParse(req.body);if(!parsed.success)throw new HttpError(400,'Feedback review is invalid.');
+  const pendingRows=await rest('improvement_feedback?select=feedback_type,corrected_value,suggested_value&organization_id=eq.'+org+'&id=eq.'+feedbackId+'&status=eq.submitted&limit=1',ctx);
+  if(!Array.isArray(pendingRows)||!pendingRows.length)throw new HttpError(404,'Pending feedback not found in this organization.');
+  const pending=pendingRows[0] as JsonObject;
+  const createsCase=parsed.data.status==='approved'
+    &&(['correction','suggestion_approved'].includes(String(pending.feedback_type)))
+    &&(pending.corrected_value!==null||pending.feedback_type==='suggestion_approved');
   const result=await rpc('review_improvement_feedback',ctx,{target_org_id:org,target_feedback_id:feedbackId,target_status:parsed.data.status,target_notes:parsed.data.reviewNotes});
-  res.json({feedbackId:uuid(result,'Feedback ID'),status:parsed.data.status,evaluationCaseCreated:parsed.data.status==='approved'});
+  res.json({feedbackId:uuid(result,'Feedback ID'),status:parsed.data.status,evaluationCaseCreated:createsCase});
 }));
 router.post('/organizations/:orgId/improvement/prompts',authRequired,handle(async(req,res,ctx)=>{
   const org=orgId(req);await requireRole(ctx,org,['admin','supervisor']);
