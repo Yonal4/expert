@@ -2,7 +2,7 @@
 
 ## Current baseline
 
-The repository includes `scripts/run-intelligence-tests.ts` and an intelligence test suite. The package manifest's `lint` script runs TypeScript checking. The current test runner and fixtures do not by themselves verify production security, tenant isolation, or provider behavior.
+The repository includes `scripts/run-intelligence-tests.ts` and an intelligence test suite. The package manifest's `lint` script runs TypeScript checking. The current test runner and fixtures do not by themselves verify production security, tenant isolation, or provider behavior. The new in-memory auth limiter has not been exercised in an automated test yet; add coverage when the API test harness is established.
 
 ## Required test layers
 
