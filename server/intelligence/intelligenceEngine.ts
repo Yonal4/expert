@@ -196,7 +196,7 @@ function verifyCitations(raw:Partial<CommonIntelligenceResponse>,req:SharedIntel
   const pageValid=(doc:IntelligenceDocumentInput,page:string)=>{
     if(/^(not specified|not stated|unknown)$/i.test(page.trim())) return true;
     if(doc.contentText.toLowerCase().includes(page.toLowerCase())) return true;
-    const number=page.match(/(?:page|p\\.?|image)\\s*#?\\s*(\\d+)/i);
+    const number=page.match(/(?:page|p\.?|image)\s*#?\s*(\d+)/i);
     return Boolean(doc.media&&number&&doc.media.pageCount&&Number(number[1])<=doc.media.pageCount);
   };
   for(const field of raw.extracted_fields??[]){const doc=docs.get(field.source_document);
