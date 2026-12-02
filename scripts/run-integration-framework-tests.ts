@@ -45,6 +45,7 @@ const gmailFetcher:typeof fetch=async(input,init={})=>{
 };
 const gmail=new GoogleGmailAdapter(gmailFetcher,{GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret',GOOGLE_OAUTH_PRODUCTION_APPROVED:'true',INTEGRATIONS_OAUTH_REDIRECT_URI:'https://app.example.test/api/v1/integrations/oauth/callback',EXPERTOS_APP_URL:'https://app.example.test',INTEGRATION_OAUTH_STATE_SECRET:'synthetic-oauth-state-secret-at-least-32',INTEGRATION_CREDENTIALS_KEY:Buffer.alloc(32,9).toString('base64')});
 assert.equal(gmail.isConfigured(),true);
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret'}).isConfigured(),false);
 const authUrl=new URL(gmail.buildAuthorizationUrl({state:'synthetic-state',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',scopes:[...gmailScopes],codeVerifier:'synthetic-verifier',forceConsent:true}));
 assert.equal(authUrl.origin,'https://accounts.google.com');assert.equal(authUrl.searchParams.get('access_type'),'offline');assert.equal(authUrl.searchParams.get('prompt'),'select_account consent');assert.equal(authUrl.searchParams.get('code_challenge_method'),'S256');
 const gmailTokens=await gmail.exchangeCode({code:'synthetic-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',requestedScopes:[...gmailScopes]});
