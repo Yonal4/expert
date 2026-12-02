@@ -30,12 +30,12 @@ begin
 end $$;
 reset role;
 update public.tasks set status='completed' where id='32000000-0000-4000-8000-000000000001';
-do $ begin
+do $$ begin
  if (select status from public.cases where id='22000000-0000-4000-8000-000000000001')<>'awaiting_approval' then raise exception 'completing all tasks did not restore approval state';end if;
-end $;
+end $$;
 insert into public.tasks(organization_id,case_id,title,assigned_user_id,created_by)
 values(current_setting('test.progress_org')::uuid,'22000000-0000-4000-8000-000000000001','Follow-up task','12000000-0000-4000-8000-000000000002','12000000-0000-4000-8000-000000000001');
-do $ begin
+do $$ begin
  if (select status from public.cases where id='22000000-0000-4000-8000-000000000001')<>'in_review' then raise exception 'new case task did not reopen the case';end if;
-end $;
+end $$;
 rollback;
