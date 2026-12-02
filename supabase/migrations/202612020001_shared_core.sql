@@ -23,6 +23,9 @@ create table if not exists public.organizations (
   legal_country text not null check (char_length(trim(legal_country)) between 2 and 80),
   primary_industry text not null check (primary_industry in ('trade','claims','medical','finance')),
   enabled_industries text[] not null default '{}',
+  plan text not null default 'pilot' check (plan in ('pilot','team','enterprise')),
+  retention_days integer not null default 365 check (retention_days between 1 and 3650),
+  no_cross_customer_learning boolean not null default true check (no_cross_customer_learning),
   settings jsonb not null default '{}'::jsonb,
   created_by uuid not null references auth.users(id),
   created_at timestamptz not null default now(),
@@ -356,15 +359,16 @@ create or replace function public.notify_core_assignment()
 returns trigger language plpgsql security definer set search_path = public, pg_temp as $$
 declare target_user uuid; target_org uuid; notice_title text; notice_body text; item_id uuid;
 begin
-  target_user := case when TG_TABLE_NAME='tasks' then NEW.assigned_user_id else NEW.assigned_reviewer_id end;
+  if TG_TABLE_NAME='tasks' then
+    target_user := NEW.assigned_user_id;
+    notice_title := 'Task assigned'; notice_body := NEW.title;
+  else
+    target_user := NEW.assigned_reviewer_id;
+    notice_title := 'Review requested'; notice_body := NEW.summary;
+  end if;
   if target_user is null or target_user=auth.uid() then return NEW; end if;
   target_org := NEW.organization_id;
   item_id := NEW.id;
-  if TG_TABLE_NAME='tasks' then
-    notice_title := 'Task assigned'; notice_body := NEW.title;
-  else
-    notice_title := 'Review requested'; notice_body := NEW.summary;
-  end if;
   insert into public.notifications(organization_id,user_id,kind,title,body,resource_type,resource_id)
   values(target_org,target_user,case when TG_TABLE_NAME='tasks' then 'task_assigned' else 'review_requested' end,
     notice_title,left(notice_body,1000),case when TG_TABLE_NAME='tasks' then 'task' else 'human_review' end,item_id);
@@ -486,7 +490,8 @@ create policy notifications_select_self on public.notifications for select to au
 create policy notifications_update_self on public.notifications for update to authenticated using (user_id=auth.uid()) with check (user_id=auth.uid() and public.is_org_member(organization_id));
 
 grant usage on schema public to authenticated;
-grant select,insert,update on public.profiles to authenticated;
+grant select,insert on public.profiles to authenticated;
+grant update(full_name,title) on public.profiles to authenticated;
 grant select on public.organizations,public.organization_memberships,public.organization_invitations to authenticated;
 grant update(name,legal_country,primary_industry,enabled_industries,settings) on public.organizations to authenticated;
 grant update(role,status) on public.organization_memberships to authenticated;
@@ -495,7 +500,7 @@ grant update(status) on public.organization_invitations to authenticated;
 grant select,insert on public.cases,public.tasks to authenticated;
 grant update(title,industry,workflow_type,status,priority,assigned_user_id,due_at,jurisdiction,counterparty_name,summary) on public.cases to authenticated;
 grant update(case_id,title,description,status,priority,assigned_user_id,due_at,requires_human_approval) on public.tasks to authenticated;
-grant select,insert on public.documents,public.document_versions to authenticated;
+grant select on public.documents,public.document_versions to authenticated;
 grant select,insert on public.human_reviews to authenticated;
 grant update(status,decision_rationale,corrected_resolution,reviewed_by,reviewed_at) on public.human_reviews to authenticated;
 grant select on public.audit_events to authenticated;
@@ -512,6 +517,7 @@ grant execute on function public.create_organization(text,text,text,text[]) to a
 grant execute on function public.create_org_invitation(uuid,text,text,text) to authenticated;
 grant execute on function public.accept_org_invitation(text) to authenticated;
 
+revoke all on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) from public,anon,authenticated;
 grant execute on function public.is_org_member(uuid),public.has_org_role(uuid,text[]),public.user_is_org_member(uuid,uuid) to authenticated;
 
 insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
