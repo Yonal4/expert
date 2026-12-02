@@ -5,6 +5,8 @@ import {
   COMMON_OUTPUT_RESPONSE_SCHEMA,
   detectPromptInjectionInDocuments,
   enforceIntelligenceGuardrails,
+  INDUSTRY_OUTPUT_ZOD_SCHEMAS,
+  resolveGeminiModel,
 } from '../server/intelligence/intelligenceEngine';
 import { INDUSTRY_EXPERT_CONFIGS } from '../server/intelligence/industryConfigs';
 import { INTELLIGENCE_TEST_SUITE } from '../server/intelligence/testSuite';
@@ -52,8 +54,8 @@ async function main() {
   }
 
   console.log(`Deterministic guardrail & schema checks: ${structuralErrors === 0 ? 'ALL PASSED' : `${structuralErrors} FAILED`}`);
-  console.log(`Configured industry models: ${Object.values(INDUSTRY_EXPERT_CONFIGS).map((c) => `${c.industry}=${c.recommendedModel}`).join(', ')}`);
-  console.log(`Response schema required keys: ${(COMMON_OUTPUT_RESPONSE_SCHEMA.required || []).join(', ')}`);
+  console.log(`Configured industry models: ${Object.keys(INDUSTRY_EXPERT_CONFIGS).map((industry) => `${industry}=${resolveGeminiModel(industry as keyof typeof INDUSTRY_OUTPUT_ZOD_SCHEMAS)}`).join(', ')}`);
+  for (const [industry, schema] of Object.entries(INDUSTRY_OUTPUT_ZOD_SCHEMAS)) {\n    const invalidEmpty = schema.safeParse({});\n    if (invalidEmpty.success) { console.error(`[FAIL] ${industry}: strict schema accepted an empty response.`); structuralErrors++; }\n  }\n  console.log(`Response schema required keys: ${(COMMON_OUTPUT_RESPONSE_SCHEMA.required || []).join(', ')}`);
 
   // 2. Live Gemini API Execution (when GEMINI_API_KEY is configured)
   const apiKey = process.env.GEMINI_API_KEY;
