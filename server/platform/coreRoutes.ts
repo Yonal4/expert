@@ -300,7 +300,7 @@ router.post('/organizations/:orgId/integrations/:providerId/connect',authRequire
  const payload=JSON.stringify({orgId:org,userId:ctx.user.id,providerId,scopes,redirectUri,nonce,exp:expiresAt});
  const state=signOAuthState(payload,stateSecret),authorizationUrl=adapter.buildAuthorizationUrl({state,redirectUri,scopes});
  await serviceRest('/rest/v1/integration_oauth_states',{nonce,organization_id:org,user_id:ctx.user.id,provider_id:providerId,expires_at:new Date(expiresAt*1000).toISOString()},'POST','return=minimal');
- await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes}},'POST','return=minimal');
+ await serviceRest('/rest/v1/integration_activity_logs',{organization_id:org,provider_id:providerId,actor_user_id:ctx.user.id,action:'authorization_started',outcome:'success',summary:'Administrator started provider authorization.',metadata:{requested_scopes:scopes,reason:parsed.data.reason}},'POST','return=minimal');
  res.json({authorizationUrl,status:'authorization_required',providerId,requestedScopes:scopes});
 }));
 router.get('/integrations/oauth/callback/:providerId',asyncHandler(async(req,res)=>{
@@ -337,7 +337,8 @@ router.delete('/organizations/:orgId/integrations/:providerId',authRequired,hand
  const access=record.encrypted_access_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_access_token)),key):'';
  const refresh=record.encrypted_refresh_token?decryptIntegrationSecret(JSON.parse(String(record.encrypted_refresh_token)),key):undefined;
  await adapter.revoke({accessToken:access,refreshToken:refresh,scopes:[]});
- await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId});
+ const disconnected=await rpc('disconnect_integration',ctx,{p_organization_id:org,p_provider_id:providerId});
+ if(disconnected!==true)throw new HttpError(409,'Provider access was revoked, but local connection cleanup was not confirmed.');
  res.json({disconnected:true,status:'disconnected',remoteRevocationConfirmed:true});
 }));
 router.patch('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
