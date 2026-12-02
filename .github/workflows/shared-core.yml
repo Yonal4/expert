@@ -38,6 +38,7 @@ jobs:
       - run: bun run scripts/run-industry-domain-tests.ts
       - run: bun run scripts/run-continuous-improvement-tests.ts
       - run: bun run scripts/run-customer-workflow-tests.ts
+      - run: bun run scripts/run-integration-framework-tests.ts
       - name: Prepare Supabase test surface
         run: |
           sudo apt-get update
@@ -55,6 +56,10 @@ jobs:
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020005_harden_evaluation_release.sql
       - name: Apply document extraction and case progress migration
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612020006_document_extraction_and_case_progress.sql
+      - name: Apply integration framework migration
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/202612030001_integration_framework.sql
+      - name: Verify integration tenant boundaries
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/integration_tenant_isolation.sql
       - name: Verify tenant isolation and task permissions
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/shared_core_tenant_isolation.sql
       - name: Verify document extraction and task-driven case progress
