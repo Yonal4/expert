@@ -6,7 +6,8 @@ import { toContractIndustry } from '../../shared/intelligenceContract';
 import { FeedbackCreateSchema, FeedbackReviewSchema, PromptDraftSchema, EvaluationRequestSchema, calculateImprovementMetrics, compareEvaluationAccuracy } from '../../shared/continuousImprovement';
 import { runSharedIntelligencePipeline } from '../intelligence/intelligenceEngine';
 import {INTEGRATION_CATALOG,IntegrationConnectRequestSchema,integrationProvider} from '../../shared/integrations';
-import {connectorRegistry,OAuthTokensSchema} from '../integrations/connectorFramework';
+import {connectorRegistry,OAuthTokensSchema,freshOAuthTokens} from '../integrations/connectorFramework';
+import {GoogleGmailAdapter} from '../integrations/googleGmailAdapter';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState} from '../integrations/credentialVault';
 import {verifyScanCallbackSignature} from '../integrations/signedScanCallback';
 
@@ -183,6 +184,8 @@ async function loadSupabaseContext(token:string):Promise<PlatformContext>{
   const fullName=typeof metadata.full_name==='string'?metadata.full_name.slice(0,160):'';
   return {token,user:await ensureProfile(token,{id,email:userEmail,fullName})};
 }
+const googleGmailAdapter=new GoogleGmailAdapter();
+connectorRegistry.register(googleGmailAdapter);
 const router = Router();
 
 const authRequired = asyncHandler(async (req, _res) => {
