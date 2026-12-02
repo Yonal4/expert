@@ -49,7 +49,7 @@ class PlatformApi {
   async updateOrganization(orgId:string,input:Row){return this.request(`/organizations/${orgId}`,{method:'PATCH',body:JSON.stringify(input)});}
   async workspaces(orgId:string){return this.request<{workspaces:Row[]}>(`/organizations/${orgId}/workspaces`);}
   async integrations(orgId:string){return this.request<{integrations:Row[];connections:Row[];activity:Row[]}>(`/organizations/${orgId}/integrations`);}
-  async requestIntegrationConnection(orgId:string,providerId:string,input:{scopes:string[];reason:string}){return this.request<Row>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/connect`,{method:'POST',body:JSON.stringify(input)});}
+  async requestIntegrationConnection(orgId:string,providerId:string,input:{scopes:string[];reason:string;storeDomain?:string}){return this.request<Row>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/connect`,{method:'POST',body:JSON.stringify(input)});}
   async verifyIntegrationAccount(orgId:string,providerId:string){return this.request<Row>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/account`);}
   async previewIntegrationResources(orgId:string,providerId:string){return this.request<{resources:Row[];contentIncluded:boolean;storedInExpertos:boolean}>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/resources`);}
   async previewIntegrationMessages(orgId:string){return this.request<{messages:Array<{id:string;from:string;subject:string;date:string}>;contentIncluded:boolean;storedInExpertos:boolean}>(`/organizations/${orgId}/integrations/gmail/messages`);}
