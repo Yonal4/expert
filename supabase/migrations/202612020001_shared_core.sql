@@ -356,7 +356,7 @@ begin
     raise exception 'organization must retain an active admin' using errcode='23514';
   end if;
   return new;
-end $;
+$;
 create trigger membership_keep_admin before update on public.organization_memberships
 for each row execute function public.prevent_last_active_admin();
 
@@ -438,7 +438,7 @@ begin
   get diagnostics changed = row_count;
   if changed=0 then raise exception 'task unavailable' using errcode='42501'; end if;
   return true;
-end $;
+$;
 revoke all on function public.update_assigned_task_status(uuid,uuid,text) from public,anon,authenticated;
 grant execute on function public.update_assigned_task_status(uuid,uuid,text) to authenticated;
 
