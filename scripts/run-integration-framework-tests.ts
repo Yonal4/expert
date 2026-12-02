@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {decryptIntegrationSecret,encryptIntegrationSecret,signOAuthState,verifyOAuthState,opaqueIdempotencyKey} from '../server/integrations/credentialVault';
 import {assertNoConsequentialAction,boundedRetryDelay,ConnectorRegistry,recordIdempotencyKey,retryTransient,OAuthTokensSchema,NormalizedExternalRecordSchema,freshOAuthTokens,type ConnectorAdapter} from '../server/integrations/connectorFramework';
 import {INTEGRATION_CATALOG,integrationProvider,IntegrationConnectRequestSchema} from '../shared/integrations';
+import {GoogleGmailAdapter} from '../server/integrations/googleGmailAdapter';
 const key=Buffer.alloc(32,7).toString('base64'),encrypted=encryptIntegrationSecret('synthetic-token',key);
 assert.equal(decryptIntegrationSecret(encrypted,key),'synthetic-token');assert.throws(()=>decryptIntegrationSecret(encrypted,Buffer.alloc(32,8).toString('base64')));
 const now=1_800_000_000,secret='test-only-oauth-secret-that-is-long-enough',state=signOAuthState(JSON.stringify({orgId:'synthetic-org',exp:now+300}),secret);
@@ -23,4 +24,38 @@ const persist=async()=>{persistCalls++;};
 const refreshed=await Promise.all([freshOAuthTokens({tenantConnectionKey:'org-a:conn-a',tokens:expired,adapter,persist}),freshOAuthTokens({tenantConnectionKey:'org-a:conn-a',tokens:expired,adapter,persist})]);
 assert.equal(refreshed[0].accessToken,'new-token');assert.equal(refreshed[1].accessToken,'new-token');assert.equal(refreshCalls,1);assert.equal(persistCalls,1);
 let aborted=false;await assert.rejects(()=>retryTransient(signal=>new Promise((_resolve,reject)=>{signal.addEventListener('abort',()=>{aborted=true;reject(new Error('aborted'));});}),{maxAttempts:1,timeoutMs:5}),/aborted/);assert.equal(aborted,true);
-console.log('Integration framework synthetic tests passed.');
+
+const gmailScopes=['openid','email','https://www.googleapis.com/auth/gmail.metadata'];
+const gmailCalls:string[]=[];
+const gmailFetcher:typeof fetch=async(input,init={})=>{
+ const url=String(input);gmailCalls.push(url);
+ if(url==='https://oauth2.googleapis.com/token'){
+  const form=new URLSearchParams(String(init.body??''));
+  if(form.get('grant_type')==='authorization_code')return new Response(JSON.stringify({access_token:'gmail-access',refresh_token:'gmail-refresh',expires_in:3600,scope:gmailScopes.join(' ')}),{status:200});
+  if(form.get('grant_type')==='refresh_token')return new Response(JSON.stringify({access_token:'gmail-refreshed',expires_in:3600,scope:gmailScopes.join(' ')}),{status:200});
+ }
+ if(url==='https://oauth2.googleapis.com/revoke')return new Response('',{status:200});
+ if(url==='https://openidconnect.googleapis.com/v1/userinfo')return new Response(JSON.stringify({sub:'synthetic-google-user',email:'synthetic@example.test',email_verified:true}),{status:200});
+ if(url==='https://gmail.googleapis.com/gmail/v1/users/me/profile')return new Response(JSON.stringify({emailAddress:'synthetic@example.test',messagesTotal:12,threadsTotal:8,historyId:'42'}),{status:200});
+ if(url==='https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=5&includeSpamTrash=false')return new Response(JSON.stringify({messages:[{id:'synthetic-message'}]}),{status:200});
+ if(url.includes('/messages/synthetic-message?'))return new Response(JSON.stringify({id:'synthetic-message',internalDate:'0',payload:{headers:[{name:'From',value:'sender@example.test'},{name:'Subject',value:'Synthetic subject'},{name:'Date',value:'Tue, 01 Dec 2026 10:00:00 +0000'}]}}),{status:200});
+ return new Response('{}',{status:404});
+};
+const gmail=new GoogleGmailAdapter(gmailFetcher,{GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret'});
+assert.equal(gmail.isConfigured(),true);
+const authUrl=new URL(gmail.buildAuthorizationUrl({state:'synthetic-state',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',scopes:[...gmailScopes],codeVerifier:'synthetic-verifier',forceConsent:true}));
+assert.equal(authUrl.origin,'https://accounts.google.com');assert.equal(authUrl.searchParams.get('access_type'),'offline');assert.equal(authUrl.searchParams.get('prompt'),'consent');assert.equal(authUrl.searchParams.get('code_challenge_method'),'S256');
+const gmailTokens=await gmail.exchangeCode({code:'synthetic-code',redirectUri:'https://app.example.test/api/v1/integrations/oauth/callback/gmail',requestedScopes:[...gmailScopes]});
+assert.equal(gmailTokens.refreshToken,'gmail-refresh');assert.equal(gmailTokens.scopes.includes('https://www.googleapis.com/auth/gmail.metadata'),true);
+const mailbox=await gmail.getAccount(gmailTokens);assert.equal(mailbox.email,'synthetic@example.test');
+assert.equal((await gmail.getMailboxProfile(gmailTokens)).emailAddress,'synthetic@example.test');
+const refreshedGmail=await gmail.refreshTokens({refreshToken:gmailTokens.refreshToken!,scopes:gmailTokens.scopes});
+assert.equal(refreshedGmail.refreshToken,'gmail-refresh');
+const headers=await gmail.getRecentMessageMetadata(refreshedGmail);
+assert.deepEqual(headers.map(({from,subject})=>({from,subject})),[{from:'sender@example.test',subject:'Synthetic subject'}]);
+assert.equal(JSON.stringify(headers).includes('body'),false);
+assert.equal(gmailCalls.some(call=>call.includes('format=metadata')),true);assert.equal(gmailCalls.some(call=>call.includes('format=full')||call.includes('?q=')),false);
+await gmail.revoke(refreshedGmail);
+assert.equal(OAuthTokensSchema.safeParse({accessToken:'token',scopes:[],expiresAt:'2026-12-01T10:00:00+05:30'}).success,true);
+
+console.log('Integration framework and Gmail adapter synthetic tests passed.');
