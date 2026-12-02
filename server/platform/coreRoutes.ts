@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 
 type JsonObject = Record<string, unknown>;
-type PlatformUser = { id: string; email: string; fullName: string; title: string };
+type PlatformUser = { id: string; email: string; fullName: string; title: string; createdAt: string };
 type PlatformContext = { token: string; user: PlatformUser };
 type Industry = 'trade' | 'claims' | 'medical' | 'finance';
 type Role = 'admin' | 'supervisor' | 'specialist' | 'operator';
@@ -72,7 +72,7 @@ function asyncHandler(fn: (req: Request, res: Response) => Promise<void>) {
 async function supabase(path: string, token: string, init: RequestInit = {}): Promise<unknown> {
   const headers = new Headers(init.headers);
   headers.set('apikey', anonKey());
-  if (token) headers.set('Authorization', `Bearer ${token}`);
+  if (token) if (token) headers.set('Authorization', `Bearer ${token}`);
   if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
   let response: globalThis.Response;
   try {
@@ -126,13 +126,6 @@ async function organization(ctx: PlatformContext, id: string): Promise<JsonObjec
   if (!Array.isArray(rows) || !rows.length) throw new HttpError(404, 'Organization not found.');
   return rows[0] as JsonObject;
 }
-async function audit(ctx: PlatformContext, org: string, action: string, entity: string, id?: string): Promise<void> {
-  await rpc('write_audit_event', ctx, {
-    target_org_id: org, event_action: action, target_entity_type: entity,
-    target_entity_id: id ?? null, target_request_id: crypto.randomUUID(), target_metadata: {},
-  });
-}
-
 const router = Router();
 
 const authRequired = asyncHandler(async (req, _res) => {
@@ -142,18 +135,15 @@ const authRequired = asyncHandler(async (req, _res) => {
   const userEmail = email(user.email);
   const metadata = user.user_metadata && typeof user.user_metadata === 'object' ? user.user_metadata as JsonObject : {};
   const fullName = typeof metadata.full_name === 'string' ? metadata.full_name.slice(0,160) : '';
-  const profile = { id, email: userEmail, full_name: fullName, title: '' };
-  await supabase('/rest/v1/profiles?on_conflict=id', token, {
-    method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' }, body: JSON.stringify(profile),
-  });
-  (req as PlatformRequest).platform = { token, user: { id, email: userEmail, fullName, title: '' } };
+  const profile = await ensureProfile(token, {id,email:userEmail,fullName});
+  (req as PlatformRequest).platform = { token, user: profile };
 });
 
 function handle(fn: (req: Request, res: Response, ctx: PlatformContext) => Promise<void>) {
   return asyncHandler(async (req, res) => fn(req, res, current(req)));
 }
 
-router.post('/auth/signup', asyncHandler(async (req, res) => {
+router.post(['/auth/signup','/auth/register'], asyncHandler(async (req, res) => {
   const b = bodyObject(req.body);
   const fullName = text(b.fullName, 'Full name', 2, 160);
   const userEmail = email(b.email);
@@ -165,7 +155,8 @@ router.post('/auth/signup', asyncHandler(async (req, res) => {
     res.status(202).json({ verificationRequired: true });
     return;
   }
-  res.status(201).json({ accessToken: result.access_token, refreshToken: result.refresh_token, user: result.user });
+  const ctx=await loadSupabaseContext(String(result.access_token));
+  res.status(201).json({ token:ctx.token, accessToken:ctx.token, refreshToken:result.refresh_token, user:ctx.user, organizations:[] });
 }));
 router.post('/auth/login', asyncHandler(async (req, res) => {
   const b = bodyObject(req.body);
@@ -174,17 +165,18 @@ router.post('/auth/login', asyncHandler(async (req, res) => {
   const session = bodyObject(await supabase('/auth/v1/token?grant_type=password', '', {
     method: 'POST', body: JSON.stringify({ email: userEmail, password }),
   }));
-  res.json({ accessToken: session.access_token, refreshToken: session.refresh_token, user: session.user });
+  const ctx=await loadSupabaseContext(String(session.access_token??''));
+  res.json({ token:ctx.token, accessToken:ctx.token, refreshToken:session.refresh_token, user:ctx.user, organizations:await sessionOrganizations(ctx) });
 }));
 
-router.get('/me', authRequired, handle(async (_req, res, ctx) => {
+router.get(['/me','/auth/me'], authRequired, handle(async (_req, res, ctx) => {
   const rows = await rest(`profiles?select=id,email,full_name,title,created_at&id=eq.${ctx.user.id}&limit=1`, ctx);
   const memberships = await rest(`organization_memberships?select=organization_id,role&user_id=eq.${ctx.user.id}&status=eq.active`, ctx);
   const orgs = Array.isArray(memberships) ? await Promise.all(memberships.map(async item => {
     const m = item as JsonObject;
     return { organization: await organization(ctx, String(m.organization_id)), role: m.role };
   })) : [];
-  res.json({ profile: Array.isArray(rows) ? rows[0] ?? null : null, organizations: orgs });
+  res.json({ user:ctx.user, profile: Array.isArray(rows) ? rows[0] ?? null : null, organizations: orgs });
 }));
 router.patch('/me', authRequired, handle(async (req, res, ctx) => {
   const b = bodyObject(req.body);
@@ -214,7 +206,6 @@ router.post('/organizations', authRequired, handle(async (req, res, ctx) => {
   const id = uuid(await rpc('create_organization', ctx, {
     org_name: name, org_country: country, org_primary_industry: primary, org_enabled_industries: enabled,
   }), 'Organization ID');
-  await audit(ctx, id, 'organization.created', 'organization', id);
   res.status(201).json({ organization: await organization(ctx, id), role: 'admin' });
 }));
 router.get('/organizations/:orgId', authRequired, handle(async (req, res, ctx) => {
@@ -241,7 +232,6 @@ router.patch('/organizations/:orgId', authRequired, handle(async (req, res, ctx)
   }
   if (!Object.keys(patch).length) throw new HttpError(400, 'Provide organization settings to update.');
   const rows = await rest(`organizations?id=eq.${id}&select=*`, ctx, 'PATCH', patch, 'return=representation');
-  await audit(ctx, id, 'organization.updated', 'organization', id);
   res.json({ organization: Array.isArray(rows) ? rows[0] : null });
 }));
 
@@ -266,7 +256,6 @@ router.patch('/organizations/:orgId/members/:membershipId', authRequired, handle
   }
   const rows = await rest(`organization_memberships?id=eq.${mid}&organization_id=eq.${id}&select=id,user_id,role`,ctx,'PATCH',{role},'return=representation');
   if (!Array.isArray(rows) || !rows.length) throw new HttpError(404,'Membership not found.');
-  await audit(ctx,id,'membership.role_changed','membership',mid);
   res.json({ membership: rows[0] });
 }));
 router.get('/organizations/:orgId/invitations', authRequired, handle(async(req,res,ctx)=>{
@@ -280,13 +269,11 @@ router.post('/organizations/:orgId/invitations', authRequired, handle(async(req,
   const role=oneOf(b.role,'Role',['supervisor','specialist','operator'] as const);
   const inviteToken=crypto.randomBytes(32).toString('base64url');
   const invitationId=uuid(await rpc('create_org_invitation',ctx,{target_org_id:id,target_email:target,target_role:role,raw_token:inviteToken}),'Invitation ID');
-  await audit(ctx,id,'invitation.created','invitation',invitationId);
   res.status(201).json({invitation:{id:invitationId,email:target,role,status:'pending',expiresAt:new Date(Date.now()+7*86400000).toISOString()},acceptanceToken:inviteToken});
 }));
 router.post('/invitations/accept', authRequired, handle(async(req,res,ctx)=>{
   const b=bodyObject(req.body); const raw=text(b.token,'Invitation token',32,200);
   const id=uuid(await rpc('accept_org_invitation',ctx,{raw_token:raw}),'Organization ID');
-  await audit(ctx,id,'invitation.accepted','organization_invitation');
   res.json({organization:await organization(ctx,id)});
 }));
 
@@ -312,7 +299,6 @@ router.post('/organizations/:orgId/cases', authRequired, handle(async(req,res,ct
   const rows=await rest('cases?select=*',ctx,'POST',row,'return=representation');
   const created=Array.isArray(rows)?rows[0] as JsonObject:undefined;
   if(!created) throw new HttpError(503,'The case could not be saved.');
-  await audit(ctx,id,'case.created','case',String(created.id));
   res.status(201).json({caseRecord:created});
 }));
 router.patch('/organizations/:orgId/cases/:caseId', authRequired, handle(async(req,res,ctx)=>{
@@ -326,7 +312,6 @@ router.patch('/organizations/:orgId/cases/:caseId', authRequired, handle(async(r
   if(!Object.keys(patch).length)throw new HttpError(400,'Provide case fields to update.');
   const rows=await rest(`cases?id=eq.${caseId}&organization_id=eq.${id}&select=*`,ctx,'PATCH',patch,'return=representation');
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Case not found.');
-  await audit(ctx,id,'case.updated','case',caseId);res.json({caseRecord:rows[0]});
 }));
 router.get('/organizations/:orgId/tasks',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await loadMembership(ctx,id);
@@ -344,7 +329,6 @@ router.post('/organizations/:orgId/tasks',authRequired,handle(async(req,res,ctx)
     assigned_user_id:assigned,due_at:parseDate(b.dueDate,'Due date'),requires_human_approval:b.requiresHumanApproval===true,created_by:ctx.user.id};
   const rows=await rest('tasks?select=*',ctx,'POST',row,'return=representation');const created=Array.isArray(rows)?rows[0] as JsonObject:undefined;
   if(!created)throw new HttpError(503,'The task could not be saved.');
-  await audit(ctx,id,'task.created','task',String(created.id));res.status(201).json({task:created});
 }));
 router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);const taskId=uuid(req.params.taskId,'Task ID');const role=await loadMembership(ctx,id);const b=bodyObject(req.body);const patch:JsonObject={};
@@ -354,9 +338,16 @@ router.patch('/organizations/:orgId/tasks/:taskId',authRequired,handle(async(req
   if(b.priority!==undefined&&role!=='operator')patch.priority=oneOf(b.priority,'Priority',['low','medium','high','critical'] as const);
   if(b.assignedUserId!==undefined){if(!['admin','supervisor','specialist'].includes(role))throw new HttpError(403,'Your role cannot reassign tasks.');patch.assigned_user_id=b.assignedUserId===null?null:uuid(b.assignedUserId,'Assigned user');}
   if(!Object.keys(patch).length)throw new HttpError(400,'Provide task fields to update.');
+  if(role==='operator'){
+    if(Object.keys(patch).some(key=>key!=='status'))throw new HttpError(403,'Operators can only update task status.');
+    await rpc('update_assigned_task_status',ctx,{target_org_id:id,target_task_id:taskId,target_status:patch.status});
+    const selected=await rest(`tasks?id=eq.${taskId}&organization_id=eq.${id}&select=*`,ctx);
+    if(!Array.isArray(selected)||!selected.length)throw new HttpError(404,'Task not found.');
+    res.json({task:selected[0]}); return;
+  }
   const rows=await rest(`tasks?id=eq.${taskId}&organization_id=eq.${id}&select=*`,ctx,'PATCH',patch,'return=representation');
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Task not found.');
-  await audit(ctx,id,'task.updated','task',taskId);res.json({task:rows[0]});
+  res.json({task:rows[0]});
 }));
 
 router.get('/organizations/:orgId/documents',authRequired,handle(async(req,res,ctx)=>{
@@ -382,7 +373,6 @@ router.post('/organizations/:orgId/documents',authRequired,express.raw({type:'ap
   await rpc('register_document_upload',ctx,{target_org_id:id,target_document_id:documentId,target_case_id:caseId,
     target_industry:industry,target_file_name:name,target_media_type:mime,target_byte_size:req.body.length,
     target_checksum:checksum,target_storage_key:storageKey,target_version_id:versionId});
-  await audit(ctx,id,'document.uploaded','document',documentId);
   res.status(201).json({document:{id:documentId,organizationId:id,fileName:name,mediaType:mime,sizeBytes:req.body.length,version:1,scanStatus:'pending'}});
 }));
 router.post('/organizations/:orgId/documents/:documentId/versions',authRequired,express.raw({type:'application/octet-stream',limit:'20mb'}),handle(async(req,res,ctx)=>{
@@ -440,7 +430,6 @@ router.post('/organizations/:orgId/reviews',authRequired,handle(async(req,res,ct
     evidence:Array.isArray(b.evidence)?b.evidence.slice(0,50):[]};
   const rows=await rest('human_reviews?select=*',ctx,'POST',row,'return=representation');const review=Array.isArray(rows)?rows[0] as JsonObject:undefined;
   if(!review)throw new HttpError(503,'The review could not be saved.');
-  await audit(ctx,id,'human_review.requested','human_review',String(review.id));res.status(201).json({review});
 }));
 router.patch('/organizations/:orgId/reviews/:reviewId',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);const reviewId=uuid(req.params.reviewId,'Review ID');await requireRole(ctx,id,['admin','supervisor']);
@@ -451,7 +440,6 @@ router.patch('/organizations/:orgId/reviews/:reviewId',authRequired,handle(async
     corrected_resolution:maybeText(b.correctedResolution,'Corrected resolution',3000)??null,
   },'return=representation');
   if(!Array.isArray(rows)||!rows.length)throw new HttpError(404,'Pending review not found.');
-  await audit(ctx,id,'human_review.decided','human_review',reviewId);res.json({review:rows[0]});
 }));
 router.get('/organizations/:orgId/audit-events',authRequired,handle(async(req,res,ctx)=>{
   const id=orgId(req);await requireRole(ctx,id,['admin','supervisor']);
