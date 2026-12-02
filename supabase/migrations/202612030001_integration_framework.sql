@@ -5,7 +5,7 @@ create table if not exists public.integration_oauth_states(
  user_id uuid not null references auth.users(id) on delete cascade,
  provider_id text not null,
  expires_at timestamptz not null,
- consumed_at timestamptz not null default now()
+ consumed_at timestamptz
 );
 create index if not exists integration_oauth_state_expiry_idx on public.integration_oauth_states(expires_at);
 create table if not exists public.integration_connections(
