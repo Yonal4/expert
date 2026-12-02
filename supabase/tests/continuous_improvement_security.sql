@@ -71,6 +71,9 @@ set local role authenticated;
 do $$
 declare version_id uuid;
 begin
+ if has_table_privilege('authenticated','public.improvement_evaluation_runs','INSERT') then
+  raise exception 'authenticated users must not be able to insert evaluation evidence directly';
+ end if;
  insert into public.improvement_prompt_versions(organization_id,industry,version,system_prompt,domain_config,status,created_by)
  values(current_setting('test.improve_org_a')::uuid,'trade',1,'Synthetic draft prompt for review safety checks.','{}'::jsonb,'draft',auth.uid())
  returning id into version_id;
