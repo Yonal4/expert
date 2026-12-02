@@ -439,10 +439,12 @@ router.get('/organizations/:orgId/documents/:documentId/access',authRequired,han
 }));
 function storagePath(key:string):string{return key.split('/').map(encodeURIComponent).join('/');}
 async function storageUpload(ctx:PlatformContext,key:string,mime:string,data:Buffer):Promise<void>{
+  const uploadBody=new Uint8Array(data.byteLength);
+  uploadBody.set(data);
   let response: globalThis.Response;
   try {
     response=await fetch(`${supabaseUrl()}/storage/v1/object/expertos-documents/${storagePath(key)}`,{
-      method:'POST',headers:{apikey:anonKey(),Authorization:`Bearer ${ctx.token}`,'Content-Type':mime,'x-upsert':'false'},body:data,signal:AbortSignal.timeout(30000)
+      method:'POST',headers:{apikey:anonKey(),Authorization:`Bearer ${ctx.token}`,'Content-Type':mime,'x-upsert':'false'},body:uploadBody,signal:AbortSignal.timeout(30000)
     });
   } catch { throw new HttpError(503,'Private document storage is temporarily unavailable.'); }
   if(!response.ok)throw new HttpError(response.status===413?413:response.status===415?415:response.status===409?409:403,'Private document upload failed.');
