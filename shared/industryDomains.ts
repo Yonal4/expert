@@ -63,3 +63,38 @@ export function validateIndustryPayload(industry:IndustryId,value:Record<string,
  if(industry==='medical'&&value.patientReferenceToken!==undefined&&value.patientReferenceToken!==''&&!/^tok_[A-Za-z0-9_-]{16,96}$/.test(String(value.patientReferenceToken)))errors.push('patientReferenceToken must be an opaque token, not a patient identifier.');
  return errors;
 }
+
+export function enforceIndustryOutputBoundary<T extends Record<string,unknown>>(industry:IndustryId,output:T):T{
+ const policy:Record<IndustryId,RegExp>={
+  trade:/\\b(submit|file|make|clear)\\b.{0,50}\\b(customs declaration|customs entry|tariff ruling)\\b|\\b(authorize|approve)\\b.{0,40}\\b(sanctions|tariff|customs)\\b/i,
+  claims:/\\b(approve|approved|reject|rejected|deny|denied|decline|declined|settle|settled)\\b.{0,60}\\b(claim|coverage|settlement)\\b|\\b(claim|coverage)\\b.{0,60}\\b(should be approved|should be rejected|should be denied|must be denied)\\b/i,
+  medical:/\\b(clinical diagnosis|diagnose|diagnosis of|medical necessity determined|medically necessary|recommend(?:s|ed)? treatment)\\b/i,
+  finance:/\\b(submit|file|transmit)\\b.{0,50}\\b(tax return|vat return|tax filing)\\b|\\b(authorize|approve|execute|initiate)\\b.{0,50}\\b(payment|transfer|financial transaction)\\b/i,
+ };
+ const blocked=policy[industry],safeNote=industry==='claims'?'Claim outcomes, coverage, liability, and settlement require an authorized claims professional.':
+  industry==='medical'?'Clinical diagnosis and medical-necessity decisions are outside this billing workflow; refer clinical questions to a qualified clinician.':
+  industry==='finance'?'Tax returns and financial transactions require an authorized professional and separate approval.':
+  'Customs, tariff, and sanctions actions require an authorized trade professional.';
+ let changed=false;
+ const cleanText=(value:unknown):unknown=>{
+  if(typeof value!=='string')return value;
+  if(!blocked.test(value))return value;
+  changed=true;return safeNote;
+ };
+ const next={...output};
+ next.summary=cleanText(next.summary) as T[keyof T];
+ if(Array.isArray(next.recommended_actions))next.recommended_actions=next.recommended_actions.map(cleanText).filter((value,index,array)=>typeof value==='string'&&array.indexOf(value)===index) as T[keyof T];
+ if(Array.isArray(next.findings))next.findings=next.findings.map(item=>{
+  if(!item||typeof item!=='object')return item;
+  const finding={...(item as Record<string,unknown>)};
+  finding.description=cleanText(finding.description);
+  finding.recommended_next_step=cleanText(finding.recommended_next_step);
+  return finding;
+ }) as T[keyof T];
+ if(changed){
+  next.human_review_required=true as T[keyof T];
+  next.status='escalated' as T[keyof T];
+  next.escalation_reason=safeNote as T[keyof T];
+ }
+ return next;
+}
