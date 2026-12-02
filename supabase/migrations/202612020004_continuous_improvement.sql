@@ -26,7 +26,7 @@ create table public.improvement_feedback (
   created_at timestamptz not null default now(),
   reviewed_at timestamptz,
   foreign key (organization_id,case_id) references public.cases(organization_id,id) on delete cascade,
-  foreign key (organization_id,task_id) references public.tasks(organization_id,id) on delete set null,
+  foreign key (organization_id,task_id) references public.tasks(organization_id,id) on delete set null (task_id),
   foreign key (organization_id,ai_run_id) references public.industry_ai_runs(organization_id,id) on delete cascade,
   unique (organization_id,id)
 );
