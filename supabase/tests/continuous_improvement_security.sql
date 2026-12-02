@@ -47,13 +47,8 @@ begin
  if (select count(*) from public.improvement_feedback where organization_id=current_setting('test.improve_org_b')::uuid)<>0 then
   raise exception 'tenant A supervisor read tenant B improvement feedback';
  end if;
- begin
-  perform public.review_improvement_feedback(current_setting('test.improve_org_a')::uuid,
-   '61000000-0000-4000-8000-000000000001','approved','Supervisor verified the source.');
-  raise exception 'supervisor RPC unexpectedly failed';
- exception when others then
-  if sqlerrm='supervisor RPC unexpectedly failed' then raise; end if;
- end;
+ perform public.review_improvement_feedback(current_setting('test.improve_org_a')::uuid,
+  '61000000-0000-4000-8000-000000000001','approved','Supervisor verified the source.');
 end $$;
 do $$
 begin
