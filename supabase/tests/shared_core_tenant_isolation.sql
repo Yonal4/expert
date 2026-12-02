@@ -21,6 +21,8 @@ insert into public.cases(id,organization_id,reference_code,title,industry,workfl
 values
  ('20000000-0000-4000-8000-000000000001',current_setting('test.org_a')::uuid,'A-1','Tenant A case','trade','review','10000000-0000-4000-8000-000000000001'),
  ('20000000-0000-4000-8000-000000000002',current_setting('test.org_b')::uuid,'B-1','Tenant B case','claims','review','10000000-0000-4000-8000-000000000002');
+insert into public.cases(id,organization_id,reference_code,title,industry,workflow_type,created_by)
+values('20000000-0000-4000-8000-000000000003',current_setting('test.org_a')::uuid,'A-MED-1','Synthetic medical case','medical','billing_review','10000000-0000-4000-8000-000000000001');
 
 insert into public.trade_shipments(organization_id,case_id,jurisdiction,shipment_reference,updated_by)
 values(current_setting('test.org_b')::uuid,'20000000-0000-4000-8000-000000000002','GB','TENANT-B-SHIPMENT','10000000-0000-4000-8000-000000000002');
@@ -50,6 +52,10 @@ set local role authenticated;
 do $$
 begin
   if (select count(*) from public.cases) <> 1 then raise exception 'tenant A should see only its own case'; end if;
+  if public.healthcare_privacy_is_verified(current_setting('test.org_a')::uuid) then raise exception 'unverified organization passed healthcare privacy gate'; end if;
+  if (select count(*) from public.cases where id='20000000-0000-4000-8000-000000000003') <> 0 then
+    raise exception 'unverified medical case was visible';
+  end if;
   if (select count(*) from public.cases where organization_id=current_setting('test.org_b')::uuid) <> 0 then
     raise exception 'tenant A read tenant B case';
   end if;
@@ -84,6 +90,22 @@ begin
   end if;
 end $$;
 
+reset role;
+insert into public.healthcare_privacy_verifications(organization_id,controls_reference,verified_by)
+values(current_setting('test.org_a')::uuid,'synthetic reviewed controls reference','10000000-0000-4000-8000-000000000001');
+select set_config('request.jwt.claims',
+  '{"sub":"10000000-0000-4000-8000-000000000001","email":"admin-a@example.test","role":"authenticated"}',true);
+set local role authenticated;
+do $
+begin
+  if not public.healthcare_privacy_is_verified(current_setting('test.org_a')::uuid) then
+    raise exception 'active healthcare verification was not recognized';
+  end if;
+  if (select count(*) from public.cases where id='20000000-0000-4000-8000-000000000003') <> 1 then
+    raise exception 'verified organization could not access its medical case';
+  end if;
+end $;
+reset role;
 reset role;
 select set_config('request.jwt.claims',
   '{"sub":"10000000-0000-4000-8000-000000000003","email":"operator-a@example.test","role":"authenticated"}',true);
