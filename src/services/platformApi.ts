@@ -51,6 +51,7 @@ class PlatformApi {
   async integrations(orgId:string){return this.request<{integrations:Row[];connections:Row[];activity:Row[]}>(`/organizations/${orgId}/integrations`);}
   async requestIntegrationConnection(orgId:string,providerId:string,input:{scopes:string[];reason:string}){return this.request<Row>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/connect`,{method:'POST',body:JSON.stringify(input)});}
   async verifyIntegrationAccount(orgId:string,providerId:string){return this.request<Row>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/account`);}
+  async previewIntegrationResources(orgId:string,providerId:string){return this.request<{resources:Row[];contentIncluded:boolean;storedInExpertos:boolean}>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}/resources`);}
   async previewIntegrationMessages(orgId:string){return this.request<{messages:Array<{id:string;from:string;subject:string;date:string}>;contentIncluded:boolean;storedInExpertos:boolean}>(`/organizations/${orgId}/integrations/gmail/messages`);}
   async disconnectIntegration(orgId:string,providerId:string){return this.request<Row>(`/organizations/${orgId}/integrations/${encodeURIComponent(providerId)}`,{method:'DELETE'});}
   async members(orgId:string){return this.request<{members:Row[]}>(`/organizations/${orgId}/members`);}
