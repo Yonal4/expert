@@ -10,7 +10,7 @@ export interface ConnectorAdapter {
  readonly requiredScopes:readonly string[];
  readonly supportsPkce:boolean;
  readonly requiresRefreshToken?:boolean;
- isConfigured?():boolean;
+ isConfigured?():boolean;\n validateConnectionInput?(input:Record<string,unknown>):Record<string,string>;
  buildAuthorizationUrl(input:{state:string;redirectUri:string;scopes:string[];codeVerifier?:string;forceConsent?:boolean;providerData?:Record<string,string>}):string;
  exchangeCode(input:{code:string;redirectUri:string;codeVerifier?:string;requestedScopes?:string[];providerData?:Record<string,string>}):Promise<OAuthTokens>;
  refreshTokens(input:{refreshToken:string;scopes?:string[];signal?:AbortSignal;providerData?:Record<string,string>}):Promise<OAuthTokens>;
