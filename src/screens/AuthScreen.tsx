@@ -37,7 +37,7 @@ export function AuthScreen({
   }
 
   return (
-    <div className="min-h-screen bg-white text-[#111827] lg:grid lg:grid-cols-12">
+    <div className="expertos-auth min-h-screen bg-white text-[#111827] lg:grid lg:grid-cols-12">
       {/* Left Architectural Context Column */}
       <div className="relative border-b border-slate-200/75 bg-[#F8FAFC] px-8 py-10 lg:col-span-5 lg:flex lg:flex-col lg:justify-between lg:border-b-0 lg:border-r lg:px-12 lg:py-14">
         <div>

@@ -29,6 +29,8 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  Moon,
+  Sun,
   Ship,
   Stethoscope,
   X,
@@ -118,9 +120,18 @@ export function AppShell({
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'light';
+    return window.localStorage.getItem('expertos-theme') === 'dark' ? 'dark' : 'light';
+  });
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const headerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem('expertos-theme', theme);
+  }, [theme]);
 
   const initials = useMemo(() => {
     const parts = user.fullName.trim().split(/\s+/).filter(Boolean);
@@ -578,7 +589,7 @@ export function AppShell({
   };
 
   return (
-    <div className="flex min-h-screen bg-white text-[#111827]">
+    <div className="expertos-app flex min-h-screen bg-white text-[#111827]" data-theme={theme}>
       {/* Desktop Minimal Collapsible White Sidebar */}
       <aside
         className={`hidden shrink-0 transition-[width] duration-200 ease-out lg:block ${
@@ -866,6 +877,16 @@ export function AppShell({
                   </div>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}
+                className="expertos-theme-toggle flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200/90 bg-white text-[#64748B] transition-colors hover:border-slate-300 hover:bg-[#F8FAFC] hover:text-[#111827]"
+                aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+                title={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`}
+              >
+                {theme === 'light' ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+              </button>
 
               {/* Notifications */}
               <div className="relative">
