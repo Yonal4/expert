@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { IntegrationProvider } from '../../shared/integrations';
 import { integrationProvider } from '../../shared/integrations';
-import { OAuthTokensSchema, retryTransient, type ConnectorAdapter, type OAuthTokens } from './connectorFramework';
+import { OAuthTokensSchema, retryTransient, type ConnectorAdapter, type NormalizedExternalRecord, type OAuthTokens } from './connectorFramework';
 
 type ProviderData = Record<string,string>;
 type QueryValue = string | string[] | undefined;
@@ -158,7 +158,7 @@ export class ShopifyAdapter implements ConnectorAdapter {
    return result;
   },{maxAttempts:3,timeoutMs:15000,shouldRetry:error=>typeof error==='object'&&error!==null&&'status'in error&&[429,500,502,503,504].includes(Number((error as {status:number}).status)),retryDelay:error=>typeof error==='object'&&error!==null&&'retryAfter'in error?Number((error as {retryAfter:number}).retryAfter):1000});
  }
- async revoke(_tokens:OAuthTokens):Promise<boolean>{
+ async revoke(_tokens:OAuthTokens,_providerData?:ProviderData):Promise<boolean>{
   // Shopify provides no general remote uninstall/revoke endpoint for an installed offline token.
   // Clearing the local credential is not reported as Shopify-side revocation. The app/uninstalled
   // webhook is the authoritative confirmation that Shopify revoked access.
@@ -176,5 +176,7 @@ export class ShopifyAdapter implements ConnectorAdapter {
   const record=input.record as Record<string,unknown>;
   return {organizationId:input.organizationId,providerId:'shopify',externalId:String(record.id??''),recordType:String(record.recordType??'unknown'),sourceMetadata:{provider:'shopify'},payload:record};
  }
- async sync(){throw new Error('Shopify resource preview is available; background synchronization is not configured yet.');}
+ async sync(_input:{organizationId:string;connectionId:string;cursor?:string;tokens?:OAuthTokens;signal?:AbortSignal}):Promise<{records:NormalizedExternalRecord[];nextCursor?:string}>{
+  throw new Error('Shopify resource preview is available; background synchronization is not configured yet.');
+ }
 }

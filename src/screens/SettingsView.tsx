@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, KeyRound, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Check, Copy, KeyRound, Plug, ShieldCheck } from 'lucide-react';
 import { INDUSTRY_LIST } from '../../shared/industries';
 import type {
   AnalyticsSummary,
@@ -21,6 +21,7 @@ export function SettingsView({
   activeRole,
   analytics,
   onOrganizationUpdated,
+  onOpenIntegrations,
 }: {
   initialTab: SettingsTab;
   organization: Organization;
@@ -30,6 +31,7 @@ export function SettingsView({
     org: Organization,
     allOrgs: Array<{ organization: Organization; role: OrgRole }>
   ) => void;
+  onOpenIntegrations?: () => void;
 }) {
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   const [members, setMembers] = useState<TeamMemberView[]>([]);
@@ -154,17 +156,31 @@ export function SettingsView({
 
   return (
     <div className="space-y-6">
-      <div className="border-b border-slate-200/80 pb-6">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
-          Workspace Governance
-        </p>
-        <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
-          Settings, Team &amp; Infrastructure Readiness
-        </h1>
-        <p className="mt-1 text-sm text-[#64748B]">
-          Manage role-based team access, organization retention policies, billing tier, and external
-          credential configuration.
-        </p>
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/75 pb-6 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
+            Workspace Governance
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
+            Settings, Team &amp; Infrastructure Readiness
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            Manage role-based team access, organization retention policies, billing tier, and
+            external credential configuration.
+          </p>
+        </div>
+
+        {onOpenIntegrations && (
+          <button
+            type="button"
+            onClick={onOpenIntegrations}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition-colors hover:border-emerald-300 hover:bg-emerald-50/40 whitespace-nowrap"
+          >
+            <Plug className="h-3.5 w-3.5 text-[#059669]" />
+            <span>Open Integrations Center</span>
+            <ArrowRight className="h-3.5 w-3.5 text-[#64748B]" />
+          </button>
+        )}
       </div>
 
       {/* Settings Tabs */}
@@ -192,7 +208,7 @@ export function SettingsView({
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {notice && (
-        <div className="rounded-xl border border-teal-200/80 bg-teal-50/75 px-4 py-3 text-xs text-teal-900">
+        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-4 py-3 text-xs text-emerald-900">
           {notice}
         </div>
       )}
@@ -206,11 +222,11 @@ export function SettingsView({
             </h2>
             <div className="surface-card overflow-x-auto rounded-2xl">
               <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+                <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Employee</th>
-                    <th className="px-4 py-3 font-medium">Title</th>
-                    <th className="px-4 py-3 font-medium">Role</th>
+                    <th className="px-4 py-3">Employee</th>
+                    <th className="px-4 py-3">Title</th>
+                    <th className="px-4 py-3">Role</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -280,7 +296,7 @@ export function SettingsView({
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
                     placeholder="colleague@company.com"
-                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-[#111827]"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -291,7 +307,7 @@ export function SettingsView({
                     id="inv-role"
                     value={inviteRole}
                     onChange={(e) => setInviteRole(e.target.value as OrgRole)}
-                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827]"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
                   >
                     <option value="operator">Operator (Case intake &amp; AI workspace)</option>
                     <option value="specialist">
@@ -306,7 +322,7 @@ export function SettingsView({
                 <button
                   type="submit"
                   disabled={inviting}
-                  className="w-full rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60"
+                  className="w-full rounded-xl bg-[#059669] px-4 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] disabled:opacity-60"
                 >
                   {inviting ? 'Generating Invite Token...' : 'Generate Invitation Token'}
                 </button>
@@ -415,7 +431,7 @@ export function SettingsView({
                       disabled={!isAdmin}
                       checked={checked}
                       onChange={() => toggleIndustry(ind.id)}
-                      className="rounded border-slate-300 text-[#0F766E]"
+                      className="rounded border-slate-300 accent-[#059669]"
                     />
                     <span>{ind.name}</span>
                   </label>
@@ -440,8 +456,8 @@ export function SettingsView({
             />
           </div>
 
-          <div className="flex items-start gap-2.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5 text-xs text-[#475569]">
-            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" />
+          <div className="surface-soft flex items-start gap-2.5 rounded-xl p-3.5 text-xs text-[#475569]">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" />
             <span>
               <strong className="text-[#111827]">No Cross-Customer Learning Enforced:</strong>{' '}
               Customer documents, prompts, and human decisions remain isolated to{' '}
@@ -450,11 +466,11 @@ export function SettingsView({
           </div>
 
           {isAdmin && (
-            <div className="flex justify-end border-t border-slate-200/80 pt-4">
+            <div className="flex justify-end border-t border-slate-200/75 pt-4">
               <button
                 type="submit"
                 disabled={savingOrg}
-                className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60"
+                className="rounded-xl bg-[#059669] px-4 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] disabled:opacity-60"
               >
                 {savingOrg ? 'Saving...' : 'Save Organization Settings'}
               </button>
@@ -528,8 +544,8 @@ export function SettingsView({
                     }}
                     className={`mt-5 rounded-xl px-3.5 py-2 text-xs font-medium transition-colors ${
                       current
-                        ? 'border border-[#0F766E]/40 bg-teal-50/75 text-[#0F766E]'
-                        : 'bg-[#0F766E] text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-50'
+                        ? 'border border-[#059669]/35 bg-emerald-50/75 text-[#059669]'
+                        : 'bg-[#059669] text-white shadow-2xs hover:bg-[#047857] disabled:opacity-50'
                     }`}
                   >
                     {current ? 'Active Plan' : `Switch to ${tier.name}`}
@@ -544,9 +560,9 @@ export function SettingsView({
       {/* Tab 4: External Credentials & Infrastructure Readiness */}
       {tab === 'integrations' && (
         <div className="space-y-4">
-          <div className="surface-card rounded-2xl p-5 text-sm text-[#475569]">
+          <div className="surface-card flex flex-col justify-between gap-4 rounded-2xl p-5 text-sm text-[#475569] sm:flex-row sm:items-center">
             <div className="flex items-start gap-3">
-              <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#0F766E]" />
+              <KeyRound className="mt-0.5 h-5 w-5 shrink-0 text-[#059669]" />
               <div>
                 <h2 className="font-display text-base font-semibold text-[#111827]">
                   Infrastructure &amp; External Credentials Status
@@ -557,16 +573,26 @@ export function SettingsView({
                 </p>
               </div>
             </div>
+            {onOpenIntegrations && (
+              <button
+                type="button"
+                onClick={onOpenIntegrations}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#047857] whitespace-nowrap"
+              >
+                <Plug className="h-3.5 w-3.5" />
+                <span>Manage Provider Connections</span>
+              </button>
+            )}
           </div>
 
           <div className="surface-card overflow-x-auto rounded-2xl">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+              <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Infrastructure / Connector</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">Required Env Vars</th>
-                  <th className="px-4 py-3 font-medium">Current Runtime Behavior</th>
+                  <th className="px-4 py-3">Infrastructure / Connector</th>
+                  <th className="px-4 py-3">Status</th>
+                  <th className="px-4 py-3">Required Env Vars</th>
+                  <th className="px-4 py-3">Current Runtime Behavior</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">

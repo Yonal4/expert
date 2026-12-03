@@ -2,13 +2,21 @@ import type {
   AiConversationMessage,
   AnalyticsSummary,
   AuthSessionPayload,
+  AutomationTriggerType,
+  AutomationWorkflowRunRecord,
   BillingPlanId,
+  CalendarCaseLinkRecord,
+  CalendarEventView,
   CaseRecord,
   CaseStatus,
   DocumentRecord,
+  EmailDraftCategory,
+  EmailDraftRecord,
   EvaluationCase,
   HumanApprovalItem,
   IndustryId,
+  IntegrationOverviewSummary,
+  IntegrationSettingsRecord,
   IntegrationStatusItem,
   KnowledgeArticle,
   Organization,
@@ -20,6 +28,18 @@ import type {
   TeamMemberView,
   User,
 } from '../../shared/types';
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  requiredScope?: string;
+  constructor(message: string, status: number, code?: string, requiredScope?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.requiredScope = requiredScope;
+  }
+}
 
 class ApiClient {
   // Held strictly in JS memory (never persisted to localStorage/sessionStorage)
@@ -52,9 +72,18 @@ class ApiClient {
       headers,
     });
 
-    const data = await res.json().catch(() => ({}));
+    const data = await res.json().catch(() => ({})) as {
+      error?: string;
+      code?: string;
+      requiredScope?: string;
+    };
     if (!res.ok) {
-      throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+      throw new ApiError(
+        data.error || `Request failed (${res.status})`,
+        res.status,
+        data.code,
+        data.requiredScope
+      );
     }
     return data as T;
   }
@@ -376,6 +405,286 @@ class ApiClient {
 
   async getIntegrationStatuses(): Promise<{ integrations: IntegrationStatusItem[] }> {
     return this.request('/integrations/status');
+  }
+
+  async getIntegrations(): Promise<{
+    integrations: Array<Record<string, any>>;
+    connections: Array<Record<string, any>>;
+    activity: Array<Record<string, any>>;
+  }> {
+    return this.request('/integrations');
+  }
+
+  async requestIntegrationConnection(
+    providerId: string,
+    input: { scopes: string[]; reason: string; storeDomain?: string }
+  ): Promise<Record<string, any>> {
+    return this.request(`/integrations/${encodeURIComponent(providerId)}/connect`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    });
+  }
+
+  async verifyIntegrationAccount(providerId: string): Promise<Record<string, any>> {
+    return this.request(`/integrations/${encodeURIComponent(providerId)}/account`);
+  }
+
+  async previewIntegrationResources(providerId: string): Promise<{
+    resources: Array<Record<string, any>>;
+    contentIncluded: boolean;
+    storedInExpertos: boolean;
+  }> {
+    return this.request(`/integrations/${encodeURIComponent(providerId)}/resources`);
+  }
+
+  async previewGmailMessages(): Promise<{
+    messages: Array<{ id: string; from: string; subject: string; date: string }>;
+    contentIncluded: boolean;
+    storedInExpertos: boolean;
+  }> {
+    return this.request('/integrations/gmail/messages');
+  }
+
+  async disconnectIntegration(providerId: string): Promise<Record<string, any>> {
+    return this.request(`/integrations/${encodeURIComponent(providerId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getIntegrationOverviewSummary(timeZone?: string): Promise<IntegrationOverviewSummary> {
+    const q = timeZone ? `?tz=${encodeURIComponent(timeZone)}` : '';
+    return this.request(`/integrations/overview-summary${q}`);
+  }
+
+  async getIntegrationManage(providerId: string): Promise<{
+    provider: Record<string, any>;
+    connection: {
+      id: string;
+      status: string;
+      externalAccountRef: string | null;
+      connectedAt: string;
+      lastSyncAt: string | null;
+      lastSuccessfulSyncAt: string | null;
+      lastErrorCode: string | null;
+      lastErrorAt: string | null;
+      connectedByMe: boolean;
+    } | null;
+    settings: IntegrationSettingsRecord;
+    capabilities: {
+      grantedScopes: string[];
+      gmailReadBodyAuthorized: boolean;
+      gmailSendAuthorized: boolean;
+      calendarWriteAuthorized: boolean;
+      availableCapabilities: Array<{
+        key: string;
+        label: string;
+        description: string;
+        scope: string;
+        granted: boolean;
+        incremental: boolean;
+      }>;
+    };
+    activity: Array<{
+      id: string;
+      providerId: string;
+      action: string;
+      outcome: 'success' | 'error';
+      summary: string;
+      createdAt: string;
+    }>;
+  }> {
+    return this.request(`/integrations/${encodeURIComponent(providerId)}/manage`);
+  }
+
+  async updateIntegrationSettings(
+    providerId: string,
+    payload: {
+      syncFrequency?: IntegrationSettingsRecord['syncFrequency'];
+      defaultTimezone?: string;
+      workflows?: Partial<IntegrationSettingsRecord['workflows']>;
+    }
+  ): Promise<{ settings: IntegrationSettingsRecord }> {
+    return this.request(`/integrations/${encodeURIComponent(providerId)}/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getGmailInbox(maxResults = 10): Promise<{
+    accountEmail: string | null;
+    messages: Array<{
+      id: string;
+      threadId: string | null;
+      from: string;
+      to: string;
+      subject: string;
+      date: string;
+      snippet: string;
+      bodyPreview: string | null;
+      contentIncluded: boolean;
+    }>;
+    contentIncluded: boolean;
+    sendAuthorized: boolean;
+    grantedScopes: string[];
+  }> {
+    return this.request(`/integrations/gmail/inbox?maxResults=${maxResults}`);
+  }
+
+  async getEmailDrafts(): Promise<{ drafts: EmailDraftRecord[] }> {
+    return this.request('/integrations/gmail/drafts');
+  }
+
+  async createEmailDraft(payload: {
+    caseId?: string | null;
+    category: EmailDraftCategory;
+    recipientEmail?: string;
+    recipientName?: string;
+    subject?: string;
+    body?: string;
+    instructions?: string;
+    generateWithAi?: boolean;
+    submitForApproval?: boolean;
+  }): Promise<{ draft: EmailDraftRecord }> {
+    return this.request('/integrations/gmail/drafts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateEmailDraft(
+    draftId: string,
+    payload: {
+      caseId?: string | null;
+      category?: EmailDraftCategory;
+      recipientEmail?: string;
+      recipientName?: string;
+      subject?: string;
+      body?: string;
+      status?: 'draft' | 'awaiting_approval' | 'cancelled';
+    }
+  ): Promise<{ draft: EmailDraftRecord }> {
+    return this.request(`/integrations/gmail/drafts/${encodeURIComponent(draftId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async approveEmailDraft(
+    draftId: string,
+    approvalNotes?: string
+  ): Promise<{ draft: EmailDraftRecord }> {
+    return this.request(`/integrations/gmail/drafts/${encodeURIComponent(draftId)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(approvalNotes ? { approvalNotes } : {}),
+    });
+  }
+
+  async sendEmailDraft(draftId: string): Promise<{ draft: EmailDraftRecord }> {
+    return this.request(`/integrations/gmail/drafts/${encodeURIComponent(draftId)}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmSend: true }),
+    });
+  }
+
+  async getCalendarEvents(timeZone?: string): Promise<{
+    accountEmail: string | null;
+    timeZone: string;
+    calendarTimeZone: string;
+    writeAuthorized: boolean;
+    grantedScopes: string[];
+    events: CalendarEventView[];
+  }> {
+    const q = timeZone ? `?tz=${encodeURIComponent(timeZone)}` : '';
+    return this.request(`/integrations/calendar/events${q}`);
+  }
+
+  async createCalendarEvent(payload: {
+    summary: string;
+    description?: string;
+    location?: string;
+    startIso: string;
+    endIso: string;
+    timeZone: string;
+    attendeeEmails?: string[];
+    caseId?: string | null;
+    confirmAction: true;
+  }): Promise<{ event: Record<string, any> }> {
+    return this.request('/integrations/calendar/events', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateCalendarEvent(
+    eventId: string,
+    payload: {
+      summary?: string;
+      description?: string;
+      location?: string;
+      startIso?: string;
+      endIso?: string;
+      timeZone?: string;
+      confirmAction: true;
+    }
+  ): Promise<{ event: Record<string, any> }> {
+    return this.request(`/integrations/calendar/events/${encodeURIComponent(eventId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async linkCalendarEvent(
+    eventId: string,
+    payload: {
+      eventSummary?: string;
+      eventStartIso?: string;
+      caseId?: string | null;
+      taskId?: string | null;
+      createReminderTask?: boolean;
+    }
+  ): Promise<{ link: CalendarCaseLinkRecord; reminderTaskId: string | null }> {
+    return this.request(`/integrations/calendar/events/${encodeURIComponent(eventId)}/link`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getWorkflowRuns(): Promise<{ runs: AutomationWorkflowRunRecord[] }> {
+    return this.request('/integrations/workflows');
+  }
+
+  async runWorkflow(payload: {
+    triggerType: AutomationTriggerType;
+    caseId?: string;
+    externalEventId?: string;
+    eventSummary?: string;
+    eventStartIso?: string;
+    recipientEmail?: string;
+    instructions?: string;
+    timeZone?: string;
+  }): Promise<{
+    workflowRun: AutomationWorkflowRunRecord;
+    emailDraft: EmailDraftRecord | null;
+    reminderTask: TaskRecord | null;
+  }> {
+    return this.request('/integrations/workflows/run', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async decideWorkflowRun(
+    runId: string,
+    decision: 'approve' | 'dismiss',
+    notes?: string
+  ): Promise<{
+    workflowRun: AutomationWorkflowRunRecord;
+    emailDraft: EmailDraftRecord | null;
+  }> {
+    return this.request(`/integrations/workflows/${encodeURIComponent(runId)}/decision`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, ...(notes ? { notes } : {}) }),
+    });
   }
 
   async getIntelligenceSpec(): Promise<{

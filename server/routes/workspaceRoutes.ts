@@ -15,6 +15,28 @@ import type {
 } from '../../shared/types';
 import { getIntegrationStatuses } from '../config/env';
 import {
+  INTEGRATION_CATALOG,
+  IntegrationConnectRequestSchema,
+  integrationProvider,
+} from '../../shared/integrations';
+import {
+  connectorRegistry,
+  freshOAuthTokens,
+  OAuthTokensSchema,
+} from '../integrations/connectorFramework';
+import {
+  decryptIntegrationSecret,
+  encryptIntegrationSecret,
+  signOAuthState,
+} from '../integrations/credentialVault';
+import {
+  googleGmailAdapter,
+  integrationOAuthRedirectUri,
+  registerIntegrationAdapters,
+} from '../integrations/registerAdapters';
+import { isLocalhostUrl, resolveOAuthUrls } from '../integrations/oauthConfig';
+import { normalizeShopifyDomain } from '../integrations/shopifyAdapter';
+import {
   mutateDb,
   readDb,
   readUploadedFile,
@@ -39,6 +61,18 @@ import { INTELLIGENCE_TEST_SUITE } from '../intelligence/testSuite';
 import { runIntelligenceTestSuite } from '../intelligence/testRunner';
 import type { ContractIndustry } from '../../shared/intelligenceContract';
 
+import {
+  loadConnectedIntegrationForUser,
+  persistRotatedWorkspaceTokens,
+  getWorkspaceIntegrationSecret,
+  getProviderCapabilitySummary,
+  getIntegrationSettingsForOrg,
+  maybeRunBackgroundCaseHook,
+} from '../services/integrationOpsService';
+import { integrationOpsRouter } from './integrationOpsRoutes';
+
+registerIntegrationAdapters();
+
 export const workspaceRouter = Router();
 
 const VALID_INDUSTRIES: IndustryId[] = ['trade', 'claims', 'medical', 'finance'];
@@ -61,6 +95,617 @@ function inferDocKind(mimeType: string, fileName: string): DocumentKind {
 workspaceRouter.get('/integrations/status', requireAuth, (_req, res) => {
   res.json({ integrations: getIntegrationStatuses() });
 });
+
+workspaceRouter.use('/integrations', integrationOpsRouter);
+
+function hasConfiguredGeminiKey(): boolean {
+  const key = process.env.GEMINI_API_KEY?.trim() || '';
+  return Boolean(key && key !== 'MY_GEMINI_API_KEY');
+}
+
+workspaceRouter.get('/integrations', requireAuth, requireOrgMember, (req: AuthenticatedRequest, res) => {
+  const orgId = req.activeOrgId!;
+  const userId = req.authUser!.id;
+  const role = req.activeOrgRole!;
+  const db = readDb();
+
+  const connections = (db.integrationConnections ?? []).filter((c) => c.orgId === orgId);
+  const byProvider = new Map(connections.map((c) => [c.providerId, c]));
+  const canViewActivity = role === 'admin' || role === 'supervisor';
+  const activity = canViewActivity
+    ? (db.integrationActivityLogs ?? []).filter((a) => a.orgId === orgId).slice(0, 50)
+    : [];
+
+  const geminiConfigured = hasConfiguredGeminiKey();
+  const resolvedUrls = resolveOAuthUrls(process.env);
+  const isGoogleLocalDevOAuth = (() => {
+    try {
+      if ((process.env.NODE_ENV ?? 'development') === 'production') return false;
+      if (process.env.GOOGLE_OAUTH_PRODUCTION_APPROVED === 'true') return false;
+      if (resolvedUrls.isAiStudioPreview) return false;
+      return (
+        isLocalhostUrl(resolvedUrls.redirectBaseUri) &&
+        isLocalhostUrl(resolvedUrls.appUrl)
+      );
+    } catch {
+      return false;
+    }
+  })();
+  const isGooglePreviewOAuth =
+    resolvedUrls.isAiStudioPreview &&
+    process.env.GOOGLE_OAUTH_PRODUCTION_APPROVED !== 'true';
+
+  const integrations = INTEGRATION_CATALOG.map((provider) => {
+    const connection = byProvider.get(provider.id);
+    const adapter = connectorRegistry.get(provider.id);
+    const isServer = provider.readiness === 'server_provider';
+    const adapterEnabled = isServer ? provider.id === 'google-gemini' : Boolean(adapter);
+    const adapterConfigured =
+      provider.id === 'google-gemini'
+        ? geminiConfigured
+        : adapter?.isConfigured
+          ? adapter.isConfigured()
+          : Boolean(adapter);
+    const isGoogleProvider =
+      provider.id === 'gmail' ||
+      provider.id === 'google-drive' ||
+      provider.id === 'google-calendar';
+    let oauthRedirectUri: string | null = null;
+    if (isGoogleProvider && role === 'admin' && resolvedUrls.redirectBaseUri) {
+      try {
+        oauthRedirectUri = integrationOAuthRedirectUri(provider.id);
+      } catch {
+        oauthRedirectUri = null;
+      }
+    }
+
+    const state =
+      provider.id === 'google-gemini'
+        ? geminiConfigured
+          ? 'server_provider'
+          : 'not_connected'
+        : connection && connection.status !== 'revoked'
+          ? connection.status
+          : 'not_connected';
+
+    const capSummary = getProviderCapabilitySummary(
+      provider.id,
+      connection?.grantedScopes ?? []
+    );
+    const settings = getIntegrationSettingsForOrg(orgId, provider.id);
+
+    return {
+      ...provider,
+      state,
+      connectionId: connection?.id ?? null,
+      grantedScopes: connection?.grantedScopes ?? [],
+      connectedAt: connection?.connectedAt ?? null,
+      lastSyncAt: connection?.lastSyncAt ?? null,
+      lastSuccessfulSyncAt: connection?.lastSuccessfulSyncAt ?? null,
+      lastErrorCode: connection?.lastErrorCode ?? null,
+      lastErrorAt: connection?.lastErrorAt ?? null,
+      lastSync: null,
+      externalAccountRef: connection?.externalAccountRef ?? null,
+      adapterEnabled,
+      adapterConfigured,
+      previewOAuth: Boolean(isGoogleProvider && adapterConfigured && isGooglePreviewOAuth),
+      localDevOAuth: Boolean(isGoogleProvider && adapterConfigured && isGoogleLocalDevOAuth),
+      oauthRedirectUri,
+      accountVerificationEnabled: Boolean(adapter?.getAccount),
+      resourcePreviewEnabled: Boolean(adapter?.listResources),
+      connectedByMe: Boolean(connection && connection.connectedByUserId === userId),
+      gmailReadBodyAuthorized: capSummary.gmailReadBodyAuthorized,
+      gmailSendAuthorized: capSummary.gmailSendAuthorized,
+      calendarWriteAuthorized: capSummary.calendarWriteAuthorized,
+      availableCapabilities: capSummary.availableCapabilities,
+      settings,
+    };
+  });
+
+  res.json({ integrations, connections, activity });
+});
+
+workspaceRouter.post(
+  '/integrations/:providerId/connect',
+  requireAuth,
+  requireOrgMember,
+  requireRole(['admin']),
+  (req: AuthenticatedRequest, res) => {
+    const orgId = req.activeOrgId!;
+    const user = req.authUser!;
+    const providerId = String(req.params.providerId ?? '').trim();
+    const provider = integrationProvider(providerId);
+    if (!provider) {
+      res.status(404).json({ error: 'Integration provider not found.' });
+      return;
+    }
+
+    const parsed = IntegrationConnectRequestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'Provide a valid access reason and requested scopes.' });
+      return;
+    }
+
+    const adapter = connectorRegistry.get(providerId);
+    if (!adapter) {
+      res.status(503).json({
+        error: 'This provider is listed, but its provider adapter is not installed.',
+      });
+      return;
+    }
+    if (adapter.isConfigured && !adapter.isConfigured()) {
+      const isGoogle =
+        providerId === 'gmail' ||
+        providerId === 'google-drive' ||
+        providerId === 'google-calendar';
+      res.status(503).json({
+        error:
+          providerId === 'shopify'
+            ? 'Shopify setup is incomplete. Configure SHOPIFY_CLIENT_ID, SHOPIFY_CLIENT_SECRET, INTEGRATIONS_OAUTH_REDIRECT_URI, EXPERTOS_APP_URL, INTEGRATION_OAUTH_STATE_SECRET, and INTEGRATION_CREDENTIALS_KEY on the server.'
+            : isGoogle
+              ? `${provider.name} OAuth is not yet configured. Set GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, INTEGRATIONS_OAUTH_REDIRECT_URI, EXPERTOS_APP_URL, INTEGRATION_OAUTH_STATE_SECRET, and INTEGRATION_CREDENTIALS_KEY in .env (with GOOGLE_OAUTH_PRODUCTION_APPROVED=false for local localhost:3000 testing).`
+              : `${provider.name} requires server OAuth credentials and configuration before it can be connected.`,
+      });
+      return;
+    }
+
+    let providerData: Record<string, string> = {};
+    try {
+      providerData = adapter.validateConnectionInput?.(parsed.data) ?? {};
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : 'Provider connection details are invalid.',
+      });
+      return;
+    }
+
+    try {
+      const redirectUri = integrationOAuthRedirectUri(providerId);
+      const stateSecret = getWorkspaceIntegrationSecret('INTEGRATION_OAUTH_STATE_SECRET');
+      getWorkspaceIntegrationSecret('INTEGRATION_CREDENTIALS_KEY');
+      if (!resolveOAuthUrls(process.env).appUrl) {
+        throw Object.assign(new Error('Platform service is not configured (EXPERTOS_APP_URL).'), {
+          statusCode: 503,
+        });
+      }
+
+      const scopes = parsed.data.scopes.length ? parsed.data.scopes : [...adapter.requiredScopes];
+      if (
+        scopes.some((scope) => !adapter.allowedScopes.includes(scope)) ||
+        adapter.requiredScopes.some((scope) => !scopes.includes(scope))
+      ) {
+        res.status(400).json({
+          error: 'Requested permissions exceed or omit the provider adapter scope policy.',
+        });
+        return;
+      }
+
+      const dbSnapshot = readDb();
+      let forceConsent = false;
+      if (adapter.requiresRefreshToken) {
+        const existingConn = (dbSnapshot.integrationConnections ?? []).find(
+          (c) => c.orgId === orgId && c.providerId === providerId && c.status !== 'revoked'
+        );
+        if (existingConn) {
+          const existingCred = (dbSnapshot.integrationCredentials ?? []).find(
+            (c) => c.orgId === orgId && c.connectionId === existingConn.id
+          );
+          const hasNewScopes = scopes.some(
+            (scope) => !(existingConn.grantedScopes ?? []).includes(scope)
+          );
+          forceConsent = !existingCred?.encryptedRefreshToken || hasNewScopes;
+        } else {
+          forceConsent = true;
+        }
+      }
+
+      const nonce = crypto.randomUUID();
+      const expiresAt = Math.floor(Date.now() / 1000) + 300;
+      const codeVerifier = adapter.supportsPkce
+        ? crypto.randomBytes(32).toString('base64url')
+        : undefined;
+      const payload = JSON.stringify({
+        appMode: 'workspace',
+        orgId,
+        userId: user.id,
+        providerId,
+        scopes,
+        redirectUri,
+        nonce,
+        codeVerifier,
+        providerData,
+        exp: expiresAt,
+      });
+      const state = signOAuthState(payload, stateSecret);
+      const authorizationUrl = adapter.buildAuthorizationUrl({
+        state,
+        redirectUri,
+        scopes,
+        codeVerifier,
+        forceConsent,
+        providerData,
+      });
+
+      mutateDb((db) => {
+        db.integrationOAuthStates ??= [];
+        db.integrationActivityLogs ??= [];
+        db.integrationOAuthStates.push({
+          nonce,
+          orgId,
+          userId: user.id,
+          providerId,
+          expiresAt: new Date(expiresAt * 1000).toISOString(),
+          consumedAt: null,
+        });
+        db.integrationActivityLogs.unshift({
+          id: `inta_${crypto.randomUUID()}`,
+          orgId,
+          connectionId: null,
+          providerId,
+          actorUserId: user.id,
+          action: 'authorization_started',
+          outcome: 'success',
+          summary: 'Administrator started provider authorization.',
+          metadata: { requestedScopes: scopes },
+          createdAt: new Date().toISOString(),
+        });
+        recordAuditEvent(db, {
+          orgId,
+          caseId: null,
+          actorUserId: user.id,
+          actorName: user.fullName,
+          actorRole: req.activeOrgRole!,
+          eventType: 'integration.authorization_started',
+          summary: `Started ${provider.name} OAuth authorization.`,
+        });
+      });
+
+      res.json({
+        authorizationUrl,
+        status: 'authorization_required',
+        providerId,
+        requestedScopes: scopes,
+      });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode || 500;
+      res.status(statusCode).json({
+        error: error instanceof Error ? error.message : 'Unable to start provider authorization.',
+      });
+    }
+  }
+);
+
+workspaceRouter.get(
+  '/integrations/gmail/messages',
+  requireAuth,
+  requireOrgMember,
+  async (req: AuthenticatedRequest, res) => {
+    const orgId = req.activeOrgId!;
+    const userId = req.authUser!.id;
+    try {
+      const { conn, tokens, credKey } = loadConnectedIntegrationForUser(
+        orgId,
+        userId,
+        'gmail',
+        'preview its messages'
+      );
+      const fresh = await freshOAuthTokens({
+        tenantConnectionKey: `${orgId}:${conn.id}`,
+        tokens,
+        adapter: googleGmailAdapter,
+        persist: async (next) => persistRotatedWorkspaceTokens(orgId, conn.id, credKey, next),
+      });
+      const messages = await googleGmailAdapter.getRecentMessageMetadata(fresh);
+      res.json({ messages, contentIncluded: false, storedInExpertos: false });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode || 500;
+      res.status(statusCode).json({
+        error: error instanceof Error ? error.message : 'Gmail headers could not be loaded.',
+      });
+    }
+  }
+);
+
+workspaceRouter.get(
+  '/integrations/:providerId/account',
+  requireAuth,
+  requireOrgMember,
+  async (req: AuthenticatedRequest, res) => {
+    const orgId = req.activeOrgId!;
+    const userId = req.authUser!.id;
+    const providerId = String(req.params.providerId ?? '').trim();
+    const provider = integrationProvider(providerId);
+    if (!provider) {
+      res.status(404).json({ error: 'Integration provider not found.' });
+      return;
+    }
+    const adapter = connectorRegistry.get(providerId);
+    if (!adapter?.getAccount) {
+      res.status(501).json({ error: 'Account verification is not available for this provider.' });
+      return;
+    }
+
+    try {
+      const { conn, tokens, credKey } = loadConnectedIntegrationForUser(
+        orgId,
+        userId,
+        providerId,
+        'verify it'
+      );
+      const providerData =
+        providerId === 'shopify'
+          ? { shop: normalizeShopifyDomain(String(conn.externalAccountRef ?? '')) }
+          : undefined;
+      const fresh = await freshOAuthTokens({
+        tenantConnectionKey: `${orgId}:${conn.id}`,
+        tokens,
+        adapter,
+        providerData,
+        persist: async (next) => persistRotatedWorkspaceTokens(orgId, conn.id, credKey, next),
+      });
+      try {
+        const account = await adapter.getAccount(fresh, providerData);
+        res.json({
+          status: 'connected',
+          account: { email: account.email ?? conn.externalAccountRef ?? null },
+        });
+      } catch (error) {
+        const errStatus =
+          typeof error === 'object' && error !== null && 'status' in error
+            ? Number((error as { status: unknown }).status)
+            : 0;
+        if (errStatus === 401 || errStatus === 403) {
+          mutateDb((db) => {
+            const target = (db.integrationConnections ?? []).find(
+              (c) => c.orgId === orgId && c.id === conn.id
+            );
+            if (target) {
+              target.status = errStatus === 401 ? 'reauthorization_required' : 'degraded';
+              target.lastErrorCode =
+                errStatus === 401 ? 'provider_unauthorized' : 'provider_scope_denied';
+              target.lastErrorAt = new Date().toISOString();
+              target.updatedAt = target.lastErrorAt;
+            }
+          });
+          res.status(errStatus === 401 ? 409 : 403).json({
+            error:
+              providerId === 'shopify'
+                ? errStatus === 401
+                  ? 'Shopify authorization has expired or was revoked. Reconnect this store.'
+                  : 'Shopify denied account verification. Review granted scopes and customer-data approval.'
+                : 'Provider authorization or permissions need attention.',
+          });
+          return;
+        }
+        throw error;
+      }
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode || 500;
+      res.status(statusCode).json({
+        error: error instanceof Error ? error.message : 'Unable to verify integration account.',
+      });
+    }
+  }
+);
+
+workspaceRouter.get(
+  '/integrations/:providerId/resources',
+  requireAuth,
+  requireOrgMember,
+  async (req: AuthenticatedRequest, res) => {
+    const orgId = req.activeOrgId!;
+    const userId = req.authUser!.id;
+    const providerId = String(req.params.providerId ?? '').trim();
+    const adapter = connectorRegistry.get(providerId);
+    if (!adapter?.listResources) {
+      res
+        .status(501)
+        .json({ error: 'Read-only resource preview is not enabled for this provider.' });
+      return;
+    }
+
+    try {
+      const { conn, tokens, credKey } = loadConnectedIntegrationForUser(
+        orgId,
+        userId,
+        providerId,
+        'preview its resources'
+      );
+      const providerData =
+        providerId === 'shopify'
+          ? { shop: normalizeShopifyDomain(String(conn.externalAccountRef ?? '')) }
+          : undefined;
+      try {
+        const fresh = await freshOAuthTokens({
+          tenantConnectionKey: `${orgId}:${conn.id}`,
+          tokens,
+          adapter,
+          providerData,
+          persist: async (next) => persistRotatedWorkspaceTokens(orgId, conn.id, credKey, next),
+        });
+        const resources = await adapter.listResources(fresh, providerData);
+        res.json({ resources, contentIncluded: false, storedInExpertos: false });
+      } catch (error) {
+        const errStatus =
+          typeof error === 'object' && error !== null && 'status' in error
+            ? Number((error as { status: unknown }).status)
+            : 0;
+        if (errStatus === 401 || errStatus === 403) {
+          mutateDb((db) => {
+            const target = (db.integrationConnections ?? []).find(
+              (c) => c.orgId === orgId && c.id === conn.id
+            );
+            if (target) {
+              target.status = errStatus === 401 ? 'reauthorization_required' : 'degraded';
+              target.lastErrorCode =
+                errStatus === 401 ? 'provider_unauthorized' : 'provider_scope_denied';
+              target.lastErrorAt = new Date().toISOString();
+              target.updatedAt = target.lastErrorAt;
+            }
+          });
+          res.status(errStatus === 401 ? 409 : 403).json({
+            error:
+              providerId === 'shopify'
+                ? errStatus === 401
+                  ? 'Shopify authorization expired or was revoked. Reconnect this store.'
+                  : 'Shopify denied access. Review approved app scopes and customer-data permissions.'
+                : 'Provider authorization or permissions need attention.',
+          });
+          return;
+        }
+        throw error;
+      }
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode || 500;
+      res.status(statusCode).json({
+        error: error instanceof Error ? error.message : 'Provider data could not be loaded.',
+      });
+    }
+  }
+);
+
+workspaceRouter.delete(
+  '/integrations/:providerId',
+  requireAuth,
+  requireOrgMember,
+  requireRole(['admin']),
+  async (req: AuthenticatedRequest, res) => {
+    const orgId = req.activeOrgId!;
+    const user = req.authUser!;
+    const providerId = String(req.params.providerId ?? '').trim();
+    const provider = integrationProvider(providerId);
+    if (!provider) {
+      res.status(404).json({ error: 'Integration provider not found.' });
+      return;
+    }
+
+    const db = readDb();
+    const conn = (db.integrationConnections ?? []).find(
+      (c) => c.orgId === orgId && c.providerId === providerId && c.status !== 'revoked'
+    );
+    if (!conn) {
+      res.json({ disconnected: false, status: 'not_connected' });
+      return;
+    }
+
+    const adapter = connectorRegistry.get(providerId);
+    if (!adapter) {
+      res.status(503).json({
+        error:
+          'Remote revocation is unavailable until this provider adapter is enabled. No connection state was changed.',
+      });
+      return;
+    }
+
+    try {
+      const cred = (db.integrationCredentials ?? []).find(
+        (c) => c.orgId === orgId && c.connectionId === conn.id
+      );
+      if (!cred) {
+        res.status(503).json({
+          error:
+            'Encrypted provider credentials are unavailable; remote revocation could not be confirmed.',
+        });
+        return;
+      }
+
+      const credKey = getWorkspaceIntegrationSecret('INTEGRATION_CREDENTIALS_KEY');
+      const access = cred.encryptedAccessToken
+        ? decryptIntegrationSecret(JSON.parse(cred.encryptedAccessToken), credKey)
+        : '';
+      const refresh = cred.encryptedRefreshToken
+        ? decryptIntegrationSecret(JSON.parse(cred.encryptedRefreshToken), credKey)
+        : undefined;
+      const providerData =
+        providerId === 'shopify'
+          ? { shop: normalizeShopifyDomain(String(conn.externalAccountRef ?? '')) }
+          : undefined;
+      const revocationResult = await adapter.revoke(
+        { accessToken: access, refreshToken: refresh, scopes: conn.grantedScopes ?? [] },
+        providerData
+      );
+      const remoteRevocationConfirmed = revocationResult !== false;
+
+      const googleProviderIds = ['gmail', 'google-drive', 'google-calendar'];
+      let affectedProviders: string[] | undefined;
+
+      mutateDb((mutableDb) => {
+        mutableDb.integrationConnections ??= [];
+        mutableDb.integrationCredentials ??= [];
+        mutableDb.integrationActivityLogs ??= [];
+        const now = new Date().toISOString();
+
+        const targets = googleProviderIds.includes(providerId)
+          ? (() => {
+              const accountRef = String(conn.externalAccountRef ?? '').trim().toLowerCase();
+              const siblingIds = accountRef
+                ? mutableDb.integrationConnections
+                    .filter(
+                      (c) =>
+                        c.orgId === orgId &&
+                        googleProviderIds.includes(c.providerId) &&
+                        c.status !== 'revoked' &&
+                        String(c.externalAccountRef ?? '').trim().toLowerCase() === accountRef
+                    )
+                    .map((c) => c.providerId)
+                : [];
+              if (!siblingIds.includes(providerId)) siblingIds.push(providerId);
+              affectedProviders = siblingIds;
+              return siblingIds;
+            })()
+          : [providerId];
+
+        for (const targetProviderId of targets) {
+          const targetConn = mutableDb.integrationConnections.find(
+            (c) => c.orgId === orgId && c.providerId === targetProviderId && c.status !== 'revoked'
+          );
+          if (targetConn) {
+            targetConn.status = 'revoked';
+            targetConn.updatedAt = now;
+            mutableDb.integrationCredentials = mutableDb.integrationCredentials.filter(
+              (c) => !(c.orgId === orgId && c.connectionId === targetConn.id)
+            );
+            mutableDb.integrationActivityLogs.unshift({
+              id: `inta_${crypto.randomUUID()}`,
+              orgId,
+              connectionId: targetConn.id,
+              providerId: targetProviderId,
+              actorUserId: user.id,
+              action: 'disconnected',
+              outcome: 'success',
+              summary: remoteRevocationConfirmed
+                ? 'Provider access revoked and local encrypted credentials deleted.'
+                : 'Local encrypted credentials deleted; provider uninstall confirmation pending webhook.',
+              createdAt: now,
+            });
+          }
+        }
+
+        recordAuditEvent(mutableDb, {
+          orgId,
+          caseId: null,
+          actorUserId: user.id,
+          actorName: user.fullName,
+          actorRole: req.activeOrgRole!,
+          eventType: 'integration.disconnected',
+          summary: `Disconnected ${targets.join(', ')} from organization.`,
+        });
+      });
+
+      res.json({
+        disconnected: true,
+        status: 'disconnected',
+        remoteRevocationConfirmed,
+        ...(affectedProviders ? { affectedProviders } : {}),
+      });
+    } catch (error) {
+      const statusCode = (error as { statusCode?: number }).statusCode || 500;
+      res.status(statusCode).json({
+        error: error instanceof Error ? error.message : 'Disconnect could not be confirmed.',
+      });
+    }
+  }
+);
 
 // ========================
 // CASES
@@ -241,6 +886,17 @@ workspaceRouter.patch('/cases/:caseId', requireAuth, requireOrgMember, (req: Aut
     return;
   }
 
+  if (status) {
+    void maybeRunBackgroundCaseHook({
+      orgId,
+      actorUserId: user.id,
+      actorName: user.fullName,
+      actorRole: req.activeOrgRole!,
+      caseRecord: updated,
+      triggerType: status === 'exception_flagged' ? 'missing_document' : 'case_update',
+    });
+  }
+
   res.json({ caseRecord: updated });
 });
 
@@ -275,6 +931,17 @@ workspaceRouter.post('/cases/:caseId/validate', requireAuth, requireOrgMember, (
   if (!updated) {
     res.status(404).json({ error: 'Case not found.' });
     return;
+  }
+
+  if (updated.validationResults.some((v) => v.severity === 'fail')) {
+    void maybeRunBackgroundCaseHook({
+      orgId,
+      actorUserId: user.id,
+      actorName: user.fullName,
+      actorRole: req.activeOrgRole!,
+      caseRecord: updated,
+      triggerType: 'missing_document',
+    });
   }
 
   res.json({ caseRecord: updated });

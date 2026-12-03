@@ -1,0 +1,150 @@
+{
+  "users": [
+    {
+      "id": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "email": "yonalsenarath24@gmail.com",
+      "fullName": "h",
+      "title": "Operations Specialist",
+      "passwordHash": "17583fbdb870beece964f2cf01f45d48:37d961d336036070bc641a48ff454272b849701b958cc83f6300c1eecd55c467d4fec6fb20a752fd5fb738bd3047c16a9130212c18d4774706c19eb037ad21ed",
+      "createdAt": "2026-12-03T00:21:20.952Z"
+    }
+  ],
+  "organizations": [
+    {
+      "id": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "name": "m;",
+      "legalCountry": "United States",
+      "primaryIndustry": "trade",
+      "enabledIndustries": [
+        "trade",
+        "claims",
+        "medical",
+        "finance"
+      ],
+      "plan": "pilot",
+      "retentionDays": 365,
+      "noCrossCustomerLearning": true,
+      "createdAt": "2026-12-03T00:21:40.188Z",
+      "createdByUserId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee"
+    }
+  ],
+  "memberships": [
+    {
+      "id": "mem_56f75d50-0cd4-458a-88a4-ef6aa0a3b5cf",
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "userId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "role": "admin",
+      "joinedAt": "2026-12-03T00:21:40.188Z"
+    }
+  ],
+  "invitations": [],
+  "cases": [],
+  "documents": [
+    {
+      "id": "doc_f0aa4dc1-933f-4c9f-9702-9b9704943d72",
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "caseId": null,
+      "industry": "trade",
+      "fileName": "synthetic_purchase_order_001.pdf",
+      "mimeType": "application/pdf",
+      "kind": "pdf",
+      "sizeBytes": 28616,
+      "classification": "Pending Classification",
+      "extractionStatus": "failed",
+      "extractedFacts": [],
+      "storageFileName": "org_738e0ae8-64a5-419f-965d-fba4cdff3184/ccb9cee9-92ad-4d5a-ab05-05aefb79f0cd.pdf",
+      "uploadedByUserId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "uploadedByName": "h",
+      "uploadedAt": "2026-12-03T05:13:04.539Z",
+      "history": [
+        {
+          "id": "dh_382bfe1e-b47d-4d47-ba98-73c7b2c5e386",
+          "timestamp": "2026-12-03T05:13:04.845Z",
+          "actorName": "EXPERTOS Document Intelligence",
+          "action": "Extraction Error",
+          "detail": "{\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-4-hydrogen, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 2h46m55.168058582s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.Help\",\"links\":[{\"description\":\"Learn more about Gemini API quotas\",\"url\":\"https://aistudio.google.com/docs/rate-limits\"}]},{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"description\":\"Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\",\"quotaMetric\":\"generativelanguage.googleapis.com/generate_content_free_tier_requests\",\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\",\"quotaDimensions\":{\"location\":\"global\",\"model\":\"gemini-4-hydrogen\"},\"quotaValue\":\"20\"}]},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"10015s\"}]}}"
+        },
+        {
+          "id": "dh_1c5f6fcb-1664-4227-bd79-dc9101b6ea51",
+          "timestamp": "2026-12-03T05:13:04.539Z",
+          "actorName": "h",
+          "action": "Uploaded",
+          "detail": "Uploaded synthetic_purchase_order_001.pdf (28616 bytes) to trade workspace."
+        }
+      ],
+      "extractionError": "{\"error\":{\"code\":429,\"message\":\"You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor your current usage, head to: https://ai.dev/rate-limit. \\n* Quota exceeded for metric: generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 20, model: gemini-4-hydrogen, description: Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\\nPlease retry in 2h46m32.935122813s.\",\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.Help\",\"links\":[{\"description\":\"Learn more about Gemini API quotas\",\"url\":\"https://aistudio.google.com/docs/rate-limits\"}]},{\"@type\":\"type.googleapis.com/google.rpc.QuotaFailure\",\"violations\":[{\"description\":\"Generate content requests per day limit exceeded on Free Tier. See https://aistudio.google.com/docs/rate-limits.\",\"quotaMetric\":\"generativelanguage.googleapis.com/generate_content_free_tier_requests\",\"quotaId\":\"GenerateRequestsPerDayPerProjectPerModel-FreeTier\",\"quotaDimensions\":{\"model\":\"gemini-4-hydrogen\",\"location\":\"global\"},\"quotaValue\":\"20\"}]},{\"@type\":\"type.googleapis.com/google.rpc.RetryInfo\",\"retryDelay\":\"9992s\"}]}}"
+    }
+  ],
+  "tasks": [],
+  "aiMessages": [],
+  "approvals": [],
+  "knowledgeArticles": [],
+  "evaluationCases": [],
+  "auditEvents": [
+    {
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "caseId": null,
+      "actorUserId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "actorName": "h",
+      "actorRole": "admin",
+      "eventType": "integration.authorization_started",
+      "summary": "Started Gmail OAuth authorization.",
+      "id": "aud_2e05ebc2-10e7-48f2-b3c0-3ea736a5c41c",
+      "createdAt": "2026-12-03T05:53:27.328Z"
+    },
+    {
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "caseId": null,
+      "actorUserId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "actorName": "h",
+      "actorRole": "admin",
+      "eventType": "document.uploaded",
+      "summary": "Uploaded \"synthetic_purchase_order_001.pdf\" (pdf).",
+      "id": "aud_ff5cd547-4cc7-4d53-a780-8a4b09c552ba",
+      "createdAt": "2026-12-03T05:13:04.540Z"
+    },
+    {
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "caseId": null,
+      "actorUserId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "actorName": "h",
+      "actorRole": "admin",
+      "eventType": "organization.created",
+      "summary": "Created organization \"m;\" with workspaces: trade, claims, medical, finance.",
+      "id": "aud_6162e671-9598-48d1-9855-bb3fe208d8f6",
+      "createdAt": "2026-12-03T00:21:40.188Z"
+    }
+  ],
+  "integrationConnections": [],
+  "integrationCredentials": [],
+  "integrationOAuthStates": [
+    {
+      "nonce": "12d38b65-841b-4329-b8a9-5c90172519ac",
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "userId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "providerId": "gmail",
+      "expiresAt": "2026-12-03T05:58:27.000Z",
+      "consumedAt": null
+    }
+  ],
+  "integrationActivityLogs": [
+    {
+      "id": "inta_9cf60bf1-ba97-46d3-8287-ccdfc8b4ded2",
+      "orgId": "org_738e0ae8-64a5-419f-965d-fba4cdff3184",
+      "connectionId": null,
+      "providerId": "gmail",
+      "actorUserId": "usr_5511e3e1-6a34-493c-81d0-4c9f0e20d1ee",
+      "action": "authorization_started",
+      "outcome": "success",
+      "summary": "Administrator started provider authorization.",
+      "metadata": {
+        "requestedScopes": [
+          "openid",
+          "email",
+          "https://www.googleapis.com/auth/gmail.metadata"
+        ]
+      },
+      "createdAt": "2026-12-03T05:53:27.328Z"
+    }
+  ]
+}

@@ -315,3 +315,178 @@ export interface AuthSessionPayload {
     role: OrgRole;
   }>;
 }
+
+export type SyncFrequency = 'manual' | '15m' | 'hourly' | 'daily';
+
+export interface IntegrationWorkflowSettings {
+  caseUpdateEmailDraft: boolean;
+  missingDocumentRequest: boolean;
+  calendarDeadlineReminders: boolean;
+  meetingCaseLinking: boolean;
+}
+
+export interface IntegrationSettingsRecord {
+  id: string;
+  orgId: string;
+  providerId: string;
+  syncFrequency: SyncFrequency;
+  defaultTimezone: string;
+  workflows: IntegrationWorkflowSettings;
+  updatedByUserId: string;
+  updatedAt: string;
+}
+
+export type EmailDraftCategory =
+  | 'case_update'
+  | 'document_request'
+  | 'reminder'
+  | 'status_update'
+  | 'general';
+
+export type EmailDraftStatus =
+  | 'draft'
+  | 'awaiting_approval'
+  | 'approved'
+  | 'sent'
+  | 'failed'
+  | 'cancelled';
+
+export interface EmailDraftRecord {
+  id: string;
+  orgId: string;
+  providerId: 'gmail';
+  caseId: string | null;
+  caseReferenceCode: string | null;
+  workflowRunId: string | null;
+  category: EmailDraftCategory;
+  recipientEmail: string;
+  recipientName: string;
+  subject: string;
+  body: string;
+  aiGenerated: boolean;
+  aiModelUsed: string | null;
+  aiRationale: string | null;
+  status: EmailDraftStatus;
+  createdByUserId: string;
+  createdByName: string;
+  approvedByUserId: string | null;
+  approvedByName: string | null;
+  approvedAt: string | null;
+  approvalNotes: string | null;
+  sentAt: string | null;
+  gmailMessageId: string | null;
+  gmailThreadId: string | null;
+  deliveryStatus: 'pending' | 'sent' | 'failed' | null;
+  errorMessage: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CalendarCaseLinkRecord {
+  id: string;
+  orgId: string;
+  providerId: 'google-calendar';
+  externalEventId: string;
+  eventSummary: string;
+  eventStartIso: string;
+  caseId: string | null;
+  caseReferenceCode: string | null;
+  taskId: string | null;
+  reminderTaskId: string | null;
+  linkedByUserId: string;
+  linkedAt: string;
+}
+
+export interface CalendarEventView {
+  id: string;
+  summary: string;
+  description: string;
+  location: string;
+  startIso: string;
+  endIso: string;
+  allDay: boolean;
+  timeZone: string;
+  htmlLink: string | null;
+  status: string;
+  attendeesCount: number;
+  bucket: 'overdue' | 'today' | 'upcoming';
+  linkedCaseId: string | null;
+  linkedCaseReferenceCode: string | null;
+  linkedTaskId: string | null;
+  reminderTaskId: string | null;
+}
+
+export type AutomationTriggerType =
+  | 'case_update'
+  | 'missing_document'
+  | 'upcoming_deadline'
+  | 'calendar_meeting';
+
+export interface AutomationWorkflowRunRecord {
+  id: string;
+  orgId: string;
+  triggerType: AutomationTriggerType;
+  status: 'awaiting_approval' | 'completed' | 'dismissed' | 'failed';
+  title: string;
+  summary: string;
+  caseId: string | null;
+  caseReferenceCode: string | null;
+  taskId: string | null;
+  emailDraftId: string | null;
+  externalEventId: string | null;
+  aiGenerated: boolean;
+  createdByUserId: string;
+  createdByName: string;
+  resolvedByUserId: string | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IntegrationOverviewSummary {
+  timeZone: string;
+  calendarConnected: boolean;
+  calendarWriteAuthorized: boolean;
+  calendarError?: string | null;
+  gmailConnected: boolean;
+  gmailSendAuthorized: boolean;
+  gmailReadBodyAuthorized: boolean;
+  todaySchedule: Array<{
+    id: string;
+    source: 'calendar' | 'task' | 'case';
+    title: string;
+    subtitle: string;
+    startIso: string;
+    endIso?: string;
+    htmlLink?: string | null;
+    caseId: string | null;
+    caseReferenceCode: string | null;
+    taskId?: string | null;
+    externalEventId?: string | null;
+    status: 'today' | 'overdue' | 'upcoming';
+  }>;
+  upcomingDeadlines: Array<{
+    id: string;
+    source: 'case' | 'task' | 'calendar';
+    title: string;
+    subtitle: string;
+    dueDate: string;
+    status: 'overdue' | 'due_today' | 'upcoming';
+    priority?: PriorityLevel;
+    caseId: string | null;
+    caseReferenceCode: string | null;
+    taskId?: string | null;
+    externalEventId?: string | null;
+  }>;
+  emailsAwaitingApproval: EmailDraftRecord[];
+  pendingAutomationApprovals: AutomationWorkflowRunRecord[];
+  recentIntegrationActivity: Array<{
+    id: string;
+    providerId: string;
+    action: string;
+    outcome: 'success' | 'error';
+    summary: string;
+    createdAt: string;
+  }>;
+}
+

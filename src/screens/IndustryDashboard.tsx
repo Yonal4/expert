@@ -109,8 +109,8 @@ export function IndustryDashboard({
   return (
     <div className="space-y-7">
       {/* Industry Header */}
-      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-6 lg:flex-row lg:items-end">
-        <div className="flex items-start gap-4 max-w-3xl">
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/75 pb-6 lg:flex-row lg:items-end">
+        <div className="flex max-w-3xl items-start gap-4">
           <span
             className={`mt-0.5 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border ${theme.softBg} ${theme.softBorder} ${theme.iconText}`}
           >
@@ -131,7 +131,7 @@ export function IndustryDashboard({
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenDocuments}
@@ -143,7 +143,7 @@ export function IndustryDashboard({
           <button
             type="button"
             onClick={() => onOpenNewCase(industry)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#047857] whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Open {def.shortName} Case</span>
@@ -151,13 +151,13 @@ export function IndustryDashboard({
         </div>
       </div>
 
-      {/* Unified Workspace Sub-Navigation Strip */}
+      {/* Workspace Navigation Strip */}
       {onNavigate && (
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => onNavigate('tasks_cases')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-white"
           >
             <FolderKanban className="h-3.5 w-3.5 text-[#64748B]" />
             <span>Tasks & Cases</span>
@@ -165,7 +165,7 @@ export function IndustryDashboard({
           <button
             type="button"
             onClick={onOpenDocuments}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-white"
           >
             <FileText className="h-3.5 w-3.5 text-[#64748B]" />
             <span>Document Center ({indDocs.length})</span>
@@ -173,15 +173,15 @@ export function IndustryDashboard({
           <button
             type="button"
             onClick={() => onNavigate('ai_expert')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-white"
           >
-            <MessageSquareText className="h-3.5 w-3.5 text-[#0F766E]" />
+            <MessageSquareText className="h-3.5 w-3.5 text-[#059669]" />
             <span>AI Expert Workspace</span>
           </button>
           <button
             type="button"
             onClick={() => onNavigate('approvals')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-white"
           >
             <CheckSquare className="h-3.5 w-3.5 text-amber-600" />
             <span>Human Review Queue ({indApprovals.length})</span>
@@ -189,7 +189,7 @@ export function IndustryDashboard({
           <button
             type="button"
             onClick={() => onNavigate('analytics')}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-white"
           >
             <BarChart3 className="h-3.5 w-3.5 text-[#64748B]" />
             <span>Reports & Analytics</span>
@@ -198,9 +198,9 @@ export function IndustryDashboard({
       )}
 
       {/* Regulated Human Boundary Notice */}
-      <div className="surface-card rounded-2xl p-4 text-xs text-[#475569]">
+      <div className="surface-soft rounded-2xl p-4 text-xs text-[#475569]">
         <div className="flex items-start gap-2.5">
-          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
           <div>
             <span className="font-semibold text-[#111827]">Human Control & Regulatory Boundary: </span>
             <span>{def.humanControlBoundary}</span>
@@ -239,7 +239,7 @@ export function IndustryDashboard({
 
       {indCases.length > 0 && (
         <div className="surface-card rounded-2xl p-5">
-          <p className="mb-3 font-display text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+          <p className="mb-3 font-display text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
             {def.shortName} Queue Status Distribution
           </p>
           <StackedProportionBar segments={statusBreakdown} />
@@ -261,13 +261,13 @@ export function IndustryDashboard({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Search reference or counterparty..."
-                  className="rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+                  className="rounded-xl border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
                 />
               </div>
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#0F766E] focus:outline-none"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs text-[#111827] focus:border-[#059669] focus:outline-none"
               >
                 <option value="all">All Statuses</option>
                 <option value="intake">Intake</option>
@@ -289,13 +289,13 @@ export function IndustryDashboard({
           ) : (
             <div className="surface-card overflow-x-auto rounded-2xl">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-xs text-[#64748B]">
+                <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <tr>
-                    <th className="px-4 py-3 font-medium">Ref</th>
-                    <th className="px-4 py-3 font-medium">Case & Workflow</th>
-                    <th className="px-4 py-3 font-medium">Assignee</th>
-                    <th className="px-4 py-3 font-medium">Status</th>
-                    <th className="px-4 py-3 font-medium">Priority</th>
+                    <th className="px-4 py-2.5 font-medium">Ref</th>
+                    <th className="px-4 py-2.5 font-medium">Case & Workflow</th>
+                    <th className="px-4 py-2.5 font-medium">Assignee</th>
+                    <th className="px-4 py-2.5 font-medium">Status</th>
+                    <th className="px-4 py-2.5 font-medium">Priority</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -307,10 +307,10 @@ export function IndustryDashboard({
                         onClick={() => onSelectCase(c.id)}
                         className="cursor-pointer transition-colors hover:bg-[#F8FAFC]"
                       >
-                        <td className="px-4 py-3 font-mono text-xs font-medium text-[#111827] whitespace-nowrap">
+                        <td className="px-4 py-2.5 font-mono text-xs font-medium text-[#111827] whitespace-nowrap">
                           {c.referenceCode}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-2.5">
                           <p className="font-medium text-[#111827]">{c.title}</p>
                           <p className="text-xs text-[#64748B]">
                             {c.workflowType} · {c.counterpartyName}
@@ -321,13 +321,13 @@ export function IndustryDashboard({
                             )}
                           </p>
                         </td>
-                        <td className="px-4 py-3 text-xs text-[#64748B]">
+                        <td className="px-4 py-2.5 text-xs text-[#64748B]">
                           {c.assignedUserName || 'Unassigned'}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-2.5">
                           <CaseStatusTag status={c.status} />
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-2.5">
                           <PriorityLabel priority={c.priority} />
                         </td>
                       </tr>
@@ -380,7 +380,7 @@ export function IndustryDashboard({
             <button
               type="button"
               onClick={onOpenKnowledge}
-              className="mt-3 text-xs font-medium text-[#0F766E] hover:text-[#115E59]"
+              className="mt-3 text-xs font-medium text-[#059669] hover:text-[#047857]"
             >
               Manage {def.shortName} SOPs in Knowledge Center →
             </button>

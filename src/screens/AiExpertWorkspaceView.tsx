@@ -51,7 +51,7 @@ export function AiExpertWorkspaceView({
     } else if (!selectedCaseId && cases[0]) {
       setSelectedCaseId(cases[0].id);
     }
-  }, [initialCaseId, cases]);
+  }, [initialCaseId, cases, selectedCaseId]);
 
   const activeCase = cases.find((c) => c.id === selectedCaseId) || null;
   const caseDocs = documents.filter((d) => d.caseId === selectedCaseId);
@@ -76,9 +76,8 @@ export function AiExpertWorkspaceView({
       .finally(() => setLoadingHistory(false));
   }, [selectedCaseId]);
 
-  async function handleSend(e: React.FormEvent) {
-    e.preventDefault();
-    if (!activeCase || !prompt.trim()) return;
+  async function submitPrompt() {
+    if (!activeCase || !prompt.trim() || sending) return;
     setSending(true);
     setError(null);
     try {
@@ -90,6 +89,11 @@ export function AiExpertWorkspaceView({
     } finally {
       setSending(false);
     }
+  }
+
+  function handleSend(e: React.FormEvent) {
+    e.preventDefault();
+    void submitPrompt();
   }
 
   async function handleEscalateFromMessage(msg: AiConversationMessage) {
@@ -119,8 +123,8 @@ export function AiExpertWorkspaceView({
   if (cases.length === 0) {
     return (
       <div className="space-y-6">
-        <div className="border-b border-slate-200/80 pb-6">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+        <div className="border-b border-slate-200/75 pb-6">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
             Grounded Guidance
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
@@ -145,9 +149,9 @@ export function AiExpertWorkspaceView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-5 sm:flex-row sm:items-end">
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/75 pb-5 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
             Grounded Intelligence
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
@@ -185,7 +189,7 @@ export function AiExpertWorkspaceView({
           {activeCase && industryDef && (
             <>
               <div className="surface-card space-y-2 rounded-2xl p-4">
-                <p className="font-mono text-xs font-semibold text-[#0F766E]">
+                <p className="font-mono text-xs font-semibold text-[#059669]">
                   {activeCase.referenceCode} · {industryDef.name}
                 </p>
                 <h2 className="font-display text-sm font-semibold text-[#111827]">
@@ -211,7 +215,7 @@ export function AiExpertWorkspaceView({
                         <button
                           type="button"
                           onClick={() => onOpenDocument(doc.id)}
-                          className="truncate text-left font-medium text-[#0F766E] hover:underline"
+                          className="truncate text-left font-medium text-[#059669] hover:underline"
                         >
                           {doc.fileName}
                         </button>
@@ -264,18 +268,18 @@ export function AiExpertWorkspaceView({
 
         {/* Right Conversation Workspace */}
         <div className="surface-card flex flex-col rounded-2xl xl:col-span-8">
-          <div className="flex items-center justify-between border-b border-slate-200/80 px-5 py-3.5">
+          <div className="flex items-center justify-between border-b border-slate-200/75 px-5 py-3.5">
             <span className="font-display text-xs font-semibold text-[#111827]">
               Guided Case Reasoning & Evidence Citations
             </span>
             <ProvenanceMarker kind="ai_suggestion" />
           </div>
 
-          <div className="min-h-[400px] max-h-[600px] flex-1 space-y-4 overflow-y-auto p-5">
+          <div className="min-h-[420px] max-h-[620px] flex-1 space-y-4 overflow-y-auto p-5">
             {loadingHistory ? (
               <p className="text-xs text-[#64748B]">Loading case conversation history...</p>
             ) : messages.length === 0 ? (
-              <div className="space-y-3 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-5 text-sm text-[#475569]">
+              <div className="surface-soft space-y-3 rounded-xl p-5 text-sm text-[#475569]">
                 <p className="font-semibold text-[#111827]">
                   Ask the EXPERTOS Guidance Engine about {activeCase?.referenceCode}
                 </p>
@@ -293,7 +297,7 @@ export function AiExpertWorkspaceView({
                       key={sample}
                       type="button"
                       onClick={() => setPrompt(sample)}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-left text-xs text-[#111827] transition-colors hover:bg-[#F1F5F9]"
+                      className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-left text-xs text-[#111827] transition-colors hover:bg-[#F8FAFC]"
                     >
                       {sample}
                     </button>
@@ -325,7 +329,7 @@ export function AiExpertWorkspaceView({
                   </p>
 
                   {msg.uncertaintyNote && (
-                    <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/75 px-3 py-2 text-xs text-amber-900">
+                    <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-900">
                       <span className="font-semibold">Uncertainty & Verification Note: </span>
                       <span>{msg.uncertaintyNote}</span>
                     </div>
@@ -345,7 +349,7 @@ export function AiExpertWorkspaceView({
                               <button
                                 type="button"
                                 onClick={() => onOpenDocument(ref.sourceId)}
-                                className="inline-flex shrink-0 items-center gap-0.5 text-[#0F766E] hover:underline"
+                                className="inline-flex shrink-0 items-center gap-0.5 font-medium text-[#059669] hover:underline"
                               >
                                 <span>View</span>
                                 <ArrowUpRight className="h-3 w-3" />
@@ -383,7 +387,7 @@ export function AiExpertWorkspaceView({
                               onClick={() =>
                                 setExpandedContractId((prev) => (prev === msg.id ? null : msg.id))
                               }
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F8FAFC] whitespace-nowrap"
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-[#111827] hover:bg-[#F8FAFC] whitespace-nowrap"
                             >
                               <FileCode2 className="h-3.5 w-3.5 text-[#64748B]" />
                               <span>
@@ -397,7 +401,7 @@ export function AiExpertWorkspaceView({
                             type="button"
                             disabled={escalatedMsgId === msg.id}
                             onClick={() => handleEscalateFromMessage(msg)}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F766E]/40 bg-teal-50/50 px-2.5 py-1 text-xs font-medium text-[#0F766E] hover:bg-teal-50 disabled:opacity-60 whitespace-nowrap"
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/60 px-2.5 py-1 text-xs font-medium text-[#047857] hover:bg-emerald-50 disabled:opacity-60 whitespace-nowrap"
                           >
                             <ShieldAlert className="h-3.5 w-3.5" />
                             <span>
@@ -410,7 +414,7 @@ export function AiExpertWorkspaceView({
                       </div>
 
                       {msg.structuredOutput && expandedContractId === msg.id && (
-                        <div className="space-y-4 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-4 text-xs">
+                        <div className="surface-soft space-y-4 rounded-xl p-4 text-xs">
                           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                             <div>
                               <span className="block text-[11px] text-[#64748B]">
@@ -477,7 +481,7 @@ export function AiExpertWorkspaceView({
                               </p>
                               <div className="overflow-x-auto rounded-lg border border-slate-200/80 bg-white">
                                 <table className="w-full text-left text-[11px]">
-                                  <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+                                  <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[#64748B]">
                                     <tr>
                                       <th className="px-2.5 py-1.5 font-medium">Field</th>
                                       <th className="px-2.5 py-1.5 font-medium">Value</th>
@@ -546,7 +550,7 @@ export function AiExpertWorkspaceView({
                                       <span className="font-semibold text-[#111827]">Evidence:</span>{' '}
                                       {finding.evidence}
                                     </p>
-                                    <p className="text-[11px] text-[#0F766E]">
+                                    <p className="text-[11px] text-[#059669]">
                                       <span className="font-semibold">Next step:</span>{' '}
                                       {finding.recommended_next_step}
                                     </p>
@@ -586,19 +590,25 @@ export function AiExpertWorkspaceView({
             )}
           </div>
 
-          <form onSubmit={handleSend} className="border-t border-slate-200/80 p-4">
+          <form onSubmit={handleSend} className="border-t border-slate-200/75 p-4">
             <div className="flex items-end gap-3">
               <textarea
                 rows={2}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    void submitPrompt();
+                  }
+                }}
                 placeholder="Ask for discrepancy analysis, policy interpretation with citations, or next workflow steps..."
-                className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={sending || !prompt.trim()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] disabled:opacity-60 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2.5 text-xs font-semibold text-white transition-colors hover:bg-[#047857] disabled:opacity-60 whitespace-nowrap"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{sending ? 'Analyzing...' : 'Ask Expert'}</span>

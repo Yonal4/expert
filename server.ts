@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
 import { ENV_CONFIG } from './server/config/env';
@@ -12,6 +13,7 @@ import { platformErrorHandler, platformRouter } from './server/platform/coreRout
 
 async function startServer() {
   const app = express();
+  const httpServer = http.createServer(app);
 
   app.use('/api/v1/integrations/webhooks', createInMemoryRateLimiter({ windowMs: 60 * 1000, max: 300 }));
   app.use('/api/v1/integrations/webhooks', express.raw({ type: 'application/json', limit: '2mb' }));
@@ -41,11 +43,25 @@ async function startServer() {
   }
 
   if (ENV_CONFIG.nodeEnv !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
+    const vitePromise = createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+      },
       appType: 'spa',
     });
-    app.use(vite.middlewares);
+    vitePromise.catch((err) => {
+      console.error('Failed to initialize Vite middleware:', err);
+      process.exit(1);
+    });
+    app.use(async (req, res, next) => {
+      try {
+        const vite = await vitePromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
+    });
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     if (fs.existsSync(distDir)) {
@@ -56,7 +72,7 @@ async function startServer() {
     }
   }
 
-  app.listen(ENV_CONFIG.port, '0.0.0.0', () => {
+  httpServer.listen(ENV_CONFIG.port, '0.0.0.0', () => {
     console.log(`EXPERTOS server listening on http://0.0.0.0:${ENV_CONFIG.port}`);
   });
 }

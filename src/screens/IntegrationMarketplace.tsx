@@ -1,64 +1,1092 @@
-import React,{useEffect,useMemo,useRef,useState} from 'react';
-import {Activity,ArrowUpRight,CheckCircle2,Clock3,LockKeyhole,Plug,RefreshCw,Search,ShieldAlert,Unplug,Settings} from 'lucide-react';
-import {platformApi,type Row} from '../services/platformApi';
-type MarketplaceResponse={integrations:Row[];activity:Row[]};
-const categories=[['all','All integrations'],['ai','AI providers'],['trade','Global trade'],['insurance','Insurance'],['medical','Medical'],['finance','Finance'],['productivity','Productivity'],['enterprise','Enterprise']] as const;
-const label=(value:unknown)=>String(value??'').replaceAll('_',' ');
-const date=(value:unknown)=>value?new Date(String(value)).toLocaleString():'Never';
-const brands:Record<string,{mark:string;background:string;color:string}>={
- gmail:{mark:'G',background:'#fff1f0',color:'#d93025'},
- 'google-drive':{mark:'▲',background:'#edf4ff',color:'#1a73e8'},
- 'google-calendar':{mark:'31',background:'#eaf2ff',color:'#1967d2'},
- shopify:{mark:'S',background:'#e8f5e9',color:'#008060'},
- slack:{mark:'S',background:'#f4eafa',color:'#611f69'},
- 'microsoft-365':{mark:'⊞',background:'#f1f4f8',color:'#5e5e5e'},
- dropbox:{mark:'D',background:'#eaf2ff',color:'#0061ff'},
- 'quickbooks-online':{mark:'QB',background:'#e9f6ec',color:'#2ca01c'},
- xero:{mark:'X',background:'#eaf7ff',color:'#13b5ea'},
- freshbooks:{mark:'F',background:'#eff6ff',color:'#0075dd'},
- dhl:{mark:'DHL',background:'#fff8db',color:'#d40511'},
- fedex:{mark:'FedEx',background:'#fff2e9',color:'#4d148c'},
- ups:{mark:'UPS',background:'#f4ece5',color:'#351c15'},
- maersk:{mark:'M',background:'#e9f5fb',color:'#42b0d5'}
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  ArrowUpRight,
+  CheckCircle2,
+  Clock3,
+  KeyRound,
+  LockKeyhole,
+  Plug,
+  RefreshCw,
+  Search,
+  Settings,
+  ShieldAlert,
+  Unplug,
+  Users,
+} from 'lucide-react';
+import { IntegrationManageModal } from '../components/integrations/IntegrationManageModal';
+import { apiClient } from '../services/apiClient';
+import { platformApi, type Row } from '../services/platformApi';
+
+type MarketplaceResponse = { integrations: Row[]; activity: Row[] };
+export type ProviderStatusBucket =
+  | 'connected'
+  | 'available'
+  | 'configuration_required'
+  | 'coming_soon';
+
+const CATEGORIES = [
+  ['all', 'All integrations'],
+  ['productivity', 'Productivity'],
+  ['trade', 'Global trade'],
+  ['finance', 'Finance'],
+  ['ai', 'AI providers'],
+  ['insurance', 'Insurance'],
+  ['medical', 'Medical'],
+  ['enterprise', 'Enterprise'],
+] as const;
+
+const FEATURED_ORDER = [
+  'gmail',
+  'google-drive',
+  'google-calendar',
+  'google-gemini',
+  'shopify',
+  'slack',
+  'microsoft-365',
+  'dropbox',
+  'quickbooks-online',
+  'xero',
+] as const;
+
+const BRANDS: Record<string, { mark: string; className: string }> = {
+  gmail: { mark: 'G', className: 'bg-rose-50 text-rose-700 border-rose-200/70' },
+  'google-drive': { mark: '▲', className: 'bg-sky-50 text-sky-700 border-sky-200/70' },
+  'google-calendar': { mark: '31', className: 'bg-blue-50 text-blue-700 border-blue-200/70' },
+  'google-gemini': { mark: 'AI', className: 'bg-emerald-50 text-[#047857] border-emerald-200/70' },
+  shopify: { mark: 'S', className: 'bg-emerald-50 text-emerald-700 border-emerald-200/70' },
+  slack: { mark: '#', className: 'bg-purple-50 text-purple-700 border-purple-200/70' },
+  'microsoft-365': { mark: 'M', className: 'bg-slate-100 text-slate-700 border-slate-200/70' },
+  dropbox: { mark: 'D', className: 'bg-sky-50 text-sky-700 border-sky-200/70' },
+  'quickbooks-online': { mark: 'QB', className: 'bg-green-50 text-green-700 border-green-200/70' },
+  xero: { mark: 'X', className: 'bg-cyan-50 text-cyan-700 border-cyan-200/70' },
+  freshbooks: { mark: 'FB', className: 'bg-blue-50 text-blue-700 border-blue-200/70' },
+  dhl: { mark: 'DHL', className: 'bg-amber-50 text-amber-800 border-amber-200/70' },
+  fedex: { mark: 'FX', className: 'bg-violet-50 text-violet-700 border-violet-200/70' },
+  ups: { mark: 'UPS', className: 'bg-amber-50 text-amber-900 border-amber-200/70' },
+  maersk: { mark: 'MK', className: 'bg-sky-50 text-sky-800 border-sky-200/70' },
 };
-function brand(provider:Row){
- const item=brands[String(provider.id)]??{mark:String(provider.name??'?').slice(0,2).toUpperCase(),background:'#f2f4f7',color:'#344054'};
- return <span className="im-icon" aria-hidden="true" style={{background:item.background,color:item.color,fontWeight:800,fontSize:item.mark.length>2?9:15}}>{item.mark}</span>;
+
+const formatLabel = (value: unknown) => String(value ?? '').replaceAll('_', ' ');
+const formatDate = (value: unknown) => (value ? new Date(String(value)).toLocaleString() : 'Never');
+
+export function getProviderStatusBucket(provider: Row): ProviderStatusBucket {
+  const isServer = provider.readiness === 'server_provider';
+  const state = String(provider.state ?? 'not_connected');
+  const adapterEnabled = Boolean(provider.adapterEnabled);
+  const adapterConfigured = Boolean(provider.adapterConfigured);
+
+  if (isServer) {
+    return adapterConfigured ? 'connected' : 'configuration_required';
+  }
+  if (state === 'connected') {
+    return 'connected';
+  }
+  if (state === 'reauthorization_required' || state === 'degraded') {
+    return 'configuration_required';
+  }
+  if (adapterEnabled && adapterConfigured) {
+    return 'available';
+  }
+  if (adapterEnabled && !adapterConfigured) {
+    return 'configuration_required';
+  }
+  return 'coming_soon';
 }
 
-function readiness(value:unknown,adapterEnabled:boolean,adapterConfigured:boolean,providerName:string){if(value==='server_provider')return 'Platform-managed service';if(adapterEnabled&&!adapterConfigured)return providerName+' server OAuth and encryption setup is incomplete';if(adapterEnabled)return 'OAuth adapter ready';if(value==='partner_setup')return 'Partner setup required';return 'Provider adapter not installed';}
-function connection(value:unknown){if(value==='server_provider')return 'Platform-managed';if(value==='connected')return 'Connected';if(value==='degraded'||value==='reauthorization_required')return 'Error';return 'Not connected';}
-export function IntegrationMarketplace({orgId,canManage,onChanged}:{orgId:string;canManage:boolean;onChanged?:()=>void}){
- const popupWindow=useRef<Window|null>(null);const [managedProvider,setManagedProvider]=useState('');const [shopifyConnectOpen,setShopifyConnectOpen]=useState(false),[shopifyDomain,setShopifyDomain]=useState(''),[shopifyCustomers,setShopifyCustomers]=useState(false);
- const [gmailMessages,setGmailMessages]=useState<Array<{id:string;from:string;subject:string;date:string}>>([]),[previewing,setPreviewing]=useState(false);const [resourceRows,setResourceRows]=useState<Record<string,Row[]>>({}),[previewProvider,setPreviewProvider]=useState('');
- const [data,setData]=useState<MarketplaceResponse>({integrations:[],activity:[]}),[query,setQuery]=useState(''),[category,setCategory]=useState<string>('all'),[loading,setLoading]=useState(true),[busy,setBusy]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
- async function load(){setLoading(true);setError('');try{setData(await platformApi.integrations(orgId));}catch(e){setError(e instanceof Error?e.message:'Could not load integrations.');}finally{setLoading(false);}}
- useEffect(()=>{void load();},[orgId]);
- useEffect(()=>{const receive=(event:MessageEvent)=>{if(event.origin!==window.location.origin||event.source!==popupWindow.current)return;const message=event.data;if(!message||message.type!=='expertos.integration.oauth.complete')return;popupWindow.current=null;if(message.success){const provider=data.integrations.find(row=>row.id===message.providerId);setNotice((provider?.name??'Provider')+' connected and verified.');setError('');void load();onChanged?.();}else setError(typeof message.error==='string'?message.error:'Provider authorization was not completed. You can try connecting again.');};window.addEventListener('message',receive);return()=>window.removeEventListener('message',receive);},[data.integrations,onChanged]);
- const providers=useMemo(()=>data.integrations.filter(item=>(category==='all'||item.category===category)&&(`${item.name} ${item.description} ${item.capabilities?.join(' ')}`.toLowerCase().includes(query.toLowerCase()))),[data.integrations,category,query]);
- async function connect(provider:Row,storeDomain?:string,includeCustomers=false){if(provider.id==='shopify'&&!storeDomain){setShopifyConnectOpen(true);return;}const popup=window.open('about:blank','expertos-provider-install','popup,width=540,height=760');if(!popup){setError('Allow pop-ups for EXPERTOS to open the provider authorization window.');return;}popupWindow.current=popup;setBusy(String(provider.id));setError('');setNotice('');try{const scopes=provider.id==='shopify'?['read_products','read_orders','read_inventory','read_locations',...(includeCustomers?['read_customers']:[])]:[];const result=await platformApi.requestIntegrationConnection(orgId,String(provider.id),{scopes,reason:'Organization administrator requested a connection from the integrations marketplace.',...(storeDomain?{storeDomain}:{})});if(result.authorizationUrl)popup.location.href=String(result.authorizationUrl);else{popup.close();popupWindow.current=null;setNotice('Provider authorization has not started.');}}catch(e){popup.close();popupWindow.current=null;setError(e instanceof Error?e.message:'Connection could not be started.');}finally{setBusy('');}}
- async function verifyAccount(provider:Row){setBusy('verify:'+String(provider.id));setError('');setNotice('');try{const result=await platformApi.verifyIntegrationAccount(orgId,String(provider.id));setNotice('Connected and verified as '+String(result.account?.email??provider.externalAccountRef??'the authorized account')+'.');await load();}catch(e){setError(e instanceof Error?e.message:'Provider connection could not be verified.');await load();}finally{setBusy('');}}
- async function previewResources(provider:Row){const id=String(provider.id);setPreviewProvider(id);setError('');setNotice('');try{const result=await platformApi.previewIntegrationResources(orgId,id);setResourceRows(current=>({...current,[id]:result.resources}));setNotice(id==='shopify'?'Showing authorized, read-only Shopify data for this session. EXPERTOS does not persist these records or request customer personal fields.':'Showing authorized metadata only. EXPERTOS did not download file or event contents.');}catch(e){await load();setError(e instanceof Error?e.message:'Provider data could not be loaded.');}finally{setPreviewProvider('');}}
- async function previewGmail(){setPreviewing(true);setError('');setNotice('');try{const result=await platformApi.previewIntegrationMessages(orgId);setGmailMessages(result.messages);setNotice('Showing Gmail headers only. Message content is not accessed or stored in EXPERTOS.');}catch(e){setError(e instanceof Error?e.message:'Gmail headers could not be loaded.');}finally{setPreviewing(false);}}
- async function disconnect(provider:Row){setBusy(String(provider.id));setError('');setNotice('');try{const result=await platformApi.disconnectIntegration(orgId,String(provider.id));setNotice(result.remoteRevocationConfirmed===false?'Shopify was disconnected from EXPERTOS and its local encrypted token was deleted. Shopify does not offer a remote token-revoke endpoint; to end Shopify-side authorization, uninstall the EXPERTOS app from this store. The app/uninstalled webhook confirms this and clears any remaining connection state.':Array.isArray(result.affectedProviders)&&result.affectedProviders.length>1?'Google authorization was revoked. The same Google account was disconnected from all EXPERTOS Google services.':'Provider authorization was revoked and local credentials removed.');await load();onChanged?.();}catch(e){setError(e instanceof Error?e.message:'Disconnect could not be confirmed.');}finally{setBusy('');}}
- return <div className="im-market">
- <style>{" .im-market{color:#182230}.im-head{display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin:0 0 22px}.im-head h1{font-size:26px;margin:0 0 7px;letter-spacing:-.5px}.im-head p{margin:0;color:#667085;max-width:720px;line-height:1.55}.im-refresh{display:flex;gap:8px;align-items:center;border:1px solid #d0d5dd;border-radius:10px;background:#fff;padding:9px 13px;color:#344054;font-weight:650;cursor:pointer}.im-toolbar{display:flex;gap:12px;align-items:center;margin-bottom:16px}.im-search{display:flex;align-items:center;gap:9px;border:1px solid #d0d5dd;background:#fff;border-radius:11px;padding:0 12px;min-width:240px;max-width:390px;flex:1}.im-search input{border:0;outline:0;padding:11px 0;width:100%;font:inherit}.im-categories{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}.im-chip{border:1px solid #e4e7ec;background:#fff;color:#475467;border-radius:999px;padding:7px 12px;cursor:pointer;font-size:12px;font-weight:650}.im-chip.active{background:#eef4ff;border-color:#b2ccff;color:#1849a9}.im-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.im-card{background:#fff;border:1px solid #e4e7ec;border-radius:15px;padding:17px;min-width:0;box-shadow:0 1px 2px #1018280a}.im-card-top{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}.im-provider{display:flex;gap:11px;align-items:center;min-width:0}.im-icon{height:38px;width:38px;border-radius:11px;background:#f2f4f7;color:#344054;display:grid;place-items:center;flex:none}.im-provider h3{font-size:15px;margin:0 0 4px}.im-category{font-size:11px;color:#667085;text-transform:capitalize}.im-status{font-size:11px;font-weight:700;border-radius:999px;background:#f2f4f7;color:#475467;padding:5px 8px;white-space:nowrap}.im-status.connected{background:#ecfdf3;color:#027a48}.im-status.degraded,.im-status.reauthorization_required,.im-status.error{background:#fef3f2;color:#b42318}.im-desc{color:#667085;line-height:1.45;font-size:13px;min-height:40px;margin:15px 0 12px}.im-caps{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}.im-cap{background:#f8f9fc;color:#475467;border-radius:6px;padding:4px 7px;font-size:10px}.im-detail{border-top:1px solid #f0f1f3;padding-top:11px;display:grid;gap:8px;font-size:11px;color:#667085}.im-detail div{display:flex;align-items:flex-start;gap:7px}.im-detail svg{flex:none;margin-top:1px}.im-permissions{margin-top:11px;padding:10px;background:#f8fafc;border-radius:9px;font-size:11px;line-height:1.5;color:#475467}.im-card-actions{display:flex;gap:9px;align-items:center;margin-top:14px}.im-action{display:inline-flex;gap:7px;align-items:center;justify-content:center;border:1px solid #d0d5dd;background:white;border-radius:9px;padding:8px 11px;font-size:12px;font-weight:700;color:#344054;text-decoration:none;cursor:pointer}.im-action.primary{background:#183b73;border-color:#183b73;color:#fff}.im-action:disabled{opacity:.55;cursor:not-allowed}.im-activity{margin-top:20px}.im-activity h2{font-size:16px;margin:0 0 10px}.im-activity-row{display:grid;grid-template-columns:140px 140px 1fr auto;gap:10px;border-top:1px solid #eaecf0;padding:10px 0;font-size:12px;color:#667085}.im-error,.im-notice,.im-empty{padding:12px;border-radius:10px;margin:12px 0;font-size:13px}.im-error{background:#fef3f2;color:#b42318}.im-notice{background:#ecfdf3;color:#027a48}.im-empty{background:#f9fafb;color:#667085;text-align:center}@media(max-width:1050px){.im-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:680px){.im-grid{grid-template-columns:1fr}.im-head{flex-direction:column}.im-toolbar{align-items:stretch;flex-direction:column}.im-search{max-width:none}.im-activity-row{grid-template-columns:1fr 1fr}.im-activity-row span:nth-child(3){grid-column:1/-1}} "}</style>
- <header className="im-head"><div><h1>Integrations marketplace</h1><p>Connect business systems through organization-approved providers. Credentials stay server-side. Catalog entries are not live connections: each provider requires an enabled adapter and customer authorization.</p></div><button className="im-refresh" onClick={()=>void load()}><RefreshCw size={15}/>Refresh status</button></header>
- {error&&<p className="im-error" role="alert">{error}</p>}{notice&&<p className="im-notice" role="status">{notice}</p>}
- <div className="im-toolbar"><label className="im-search"><Search size={16}/><input aria-label="Search integrations" placeholder="Search providers or capabilities" value={query} onChange={e=>setQuery(e.target.value)}/></label></div>
- <div className="im-categories" aria-label="Integration categories">{categories.map(([id,name])=><button key={id} className={'im-chip'+(category===id?' active':'')} onClick={()=>setCategory(id)}>{name}</button>)}</div>
- {loading?<div className="im-empty">Loading organization integrations…</div>:providers.length?<div className="im-grid">{providers.map(provider=>{
- const isServer=provider.readiness==='server_provider',status=isServer?'server_provider':String(provider.state??'not_connected'),ready=Boolean(provider.adapterEnabled&&provider.adapterConfigured);
- return <article className="im-card" key={String(provider.id)}><div className="im-card-top"><div className="im-provider">{brand(provider)}<div><h3>{provider.name}</h3><span className="im-category">{label(provider.category)}</span></div></div><span className={'im-status '+status}>{connection(status)}</span></div>
- <p className="im-desc">{provider.description}</p><div className="im-caps">{(provider.capabilities??[]).map((cap:string)=><span className="im-cap" key={cap}>{cap}</span>)}</div>
- <div className="im-detail"><div><LockKeyhole size={13}/><span>{provider.permissionSummary}</span></div><div><ShieldAlert size={13}/><span>{readiness(provider.readiness,Boolean(provider.adapterEnabled),Boolean(provider.adapterConfigured),String(provider.name))} · {provider.authorization}</span></div><div><Clock3 size={13}/><span>Last successful sync: {date(provider.lastSuccessfulSyncAt)}{provider.lastSync?.status?(' · latest run: '+label(provider.lastSync.status)):''}</span></div>{provider.externalAccountRef&&status==='connected'&&<div><CheckCircle2 size={13}/><span>Connected account: {provider.externalAccountRef}</span></div>}{status==='connected'&&<div><Users size={13}/><span>{provider.connectedByMe?'Connected by you':'Connected by your organization admin'}</span></div>}{Array.isArray(provider.grantedScopes)&&provider.grantedScopes.length>0&&<div><LockKeyhole size={13}/><span>Granted scopes: {provider.grantedScopes.join(', ')}</span></div>}{provider.lastErrorCode&&<div><Activity size={13}/><span>Latest sync issue: {provider.lastErrorCode} at {date(provider.lastErrorAt)}</span></div>}</div>
- {Array.isArray(provider.requiredSetup)&&<details className="im-permissions" open={managedProvider===String(provider.id)} onToggle={event=>setManagedProvider(event.currentTarget.open?String(provider.id):'')}><summary>Manage permissions and setup</summary><p>{provider.permissionSummary}</p><ul>{provider.requiredSetup.map((item:string)=><li key={item}>{item}</li>)}</ul>{Array.isArray(provider.regions)&&<p>{provider.regions.join(' ')}</p>}</details>}
- {provider.id==='shopify'&&shopifyConnectOpen&&status!=='connected'&&<section className="im-permissions"><label style={{display:'grid',gap:6,fontWeight:650}}>Shopify store URL<input aria-label="Shopify store URL" placeholder="your-store.myshopify.com" value={shopifyDomain} onChange={event=>setShopifyDomain(event.target.value)} style={{border:'1px solid #d0d5dd',borderRadius:8,padding:'9px 10px',font:'inherit'}}/></label><p>EXPERTOS requests read-only access to store information, products, recent orders and inventory. Shopify limits standard order history to the most recent 60 days. Customer access is optional and requires Shopify approval for protected customer data.</p><label style={{display:'flex',gap:8,alignItems:'flex-start'}}><input type="checkbox" checked={shopifyCustomers} onChange={event=>setShopifyCustomers(event.target.checked)}/><span>Also request customer-record metadata (read_customers). This does not include customer names, email addresses, phone numbers or addresses.</span></label><div className="im-card-actions"><button className="im-action primary" disabled={!shopifyDomain.trim()||busy==='shopify'} onClick={()=>void connect(provider,shopifyDomain,shopifyCustomers)}>{busy==='shopify'?'Opening Shopify…':'Continue to Shopify'}</button><button className="im-action" onClick={()=>setShopifyConnectOpen(false)}>Cancel</button></div></section>}
- <div className="im-card-actions">{status==='connected'?(<>{provider.accountVerificationEnabled&&<button className="im-action" disabled={busy==='verify:'+provider.id} onClick={()=>void verifyAccount(provider)}><CheckCircle2 size={14}/>{busy==='verify:'+provider.id?'Checking…':'Verify connection'}</button>}{canManage?<><button className="im-action" onClick={()=>setManagedProvider(managedProvider===String(provider.id)?'':String(provider.id))}><Settings size={14}/>Manage</button><button className="im-action" disabled={busy===provider.id} onClick={()=>void disconnect(provider)}><Unplug size={14}/>{busy===provider.id?'Revoking…':'Disconnect'}</button></>:<span className="im-status connected">Connected · admin managed</span>}</>):<button className="im-action primary" disabled={!canManage||busy===provider.id||isServer||!ready} title={!canManage?'Only an organization administrator can authorize shared provider access':isServer?'Platform provider; configuration is server-side':!provider.adapterEnabled?'A verified provider adapter has not been implemented':!provider.adapterConfigured?(provider.id==='shopify'?'Shopify server OAuth and encryption setup is incomplete':String(provider.name)+' OAuth credentials, callback, secure storage, or production approval are missing on the EXPERTOS server'):'Connect this provider'} onClick={()=>void connect(provider)}><Plug size={14}/>{busy===provider.id?'Opening…':!provider.adapterEnabled?'Not available yet':!provider.adapterConfigured?'Setup/approval required':provider.id==='shopify'?'Connect Shopify':'Connect'}</button>}<a className="im-action" href={String(provider.docsUrl)} target="_blank" rel="noreferrer">Provider docs<ArrowUpRight size={13}/></a></div>{provider.id==='gmail'&&status==='connected'&&provider.connectedByMe&&<section className="im-permissions"><button className="im-action" disabled={previewing} onClick={()=>void previewGmail()}><Activity size={14}/>{previewing?'Loading headers…':'Preview recent email headers'}</button>{gmailMessages.length>0&&<ul>{gmailMessages.map(message=><li key={message.id}><strong>{message.subject||'(no subject)'}</strong> · {message.from} · {message.date}</li>)}</ul>}</section>}
- {provider.resourcePreviewEnabled&&status==='connected'&&provider.connectedByMe&&<section className="im-permissions"><button className="im-action" disabled={previewProvider===String(provider.id)} onClick={()=>void previewResources(provider)}><Activity size={14}/>{previewProvider===String(provider.id)?'Loading…':provider.id==='shopify'?'Preview store data':provider.id==='google-drive'?'Preview recent files':'Preview upcoming events'}</button>{(resourceRows[String(provider.id)]??[]).length>0&&<ul>{resourceRows[String(provider.id)].map(resource=><li key={String(resource.id)}><strong>{String(resource.name??resource.summary??'Untitled')}</strong>{resource.recordType&&' · '+String(resource.recordType)}{resource.domain&&' · '+String(resource.domain)}{resource.handle&&' · '+String(resource.handle)}{resource.status&&' · '+String(resource.status)}{resource.financialStatus&&' · '+String(resource.financialStatus)}{resource.fulfillmentStatus&&' · '+String(resource.fulfillmentStatus)}{resource.tracked!==undefined&&' · '+(resource.tracked?'tracked':'not tracked')}{resource.createdAt&&' · '+String(resource.createdAt)}{resource.currencyCode&&' · '+String(resource.currencyCode)}{resource.mimeType&&' · '+String(resource.mimeType)}{resource.modifiedTime&&' · '+String(resource.modifiedTime)}{resource.start&&typeof resource.start==='object'&&(' · '+String((resource.start as Row).dateTime??(resource.start as Row).date??''))}</li>)}</ul>}</section>}
+function StatusBadge({ provider }: { provider: Row }) {
+  const bucket = getProviderStatusBucket(provider);
+  const isServer = provider.readiness === 'server_provider';
+  const state = String(provider.state ?? 'not_connected');
 
- </article>;
- })}</div>:<div className="im-empty">No integrations match this filter.</div>}
- <section className="im-card im-activity"><h2>Recent integration activity</h2>{data.activity.length?data.activity.slice(0,12).map(row=><div className="im-activity-row" key={String(row.id)}><span>{date(row.createdAt)}</span><span>{label(row.action)} · {label(row.outcome)}</span><span>{row.summary}</span><span><CheckCircle2 size={14}/></span></div>):<div className="im-empty">No integration activity has been recorded for this organization.</div>}</section>
- </div>;
+  if (bucket === 'connected') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-[#047857] whitespace-nowrap">
+        <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" />
+        {isServer ? 'Connected · Platform' : 'Connected'}
+      </span>
+    );
+  }
+  if (bucket === 'available') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-200/80 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-800 whitespace-nowrap">
+        Available to connect
+      </span>
+    );
+  }
+  if (bucket === 'configuration_required') {
+    return (
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-amber-200/80 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 whitespace-nowrap">
+        {state === 'reauthorization_required' || state === 'degraded'
+          ? 'Reauthorization needed'
+          : 'Configuration required'}
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-slate-200 bg-[#F8FAFC] px-2.5 py-0.5 text-[11px] font-medium text-[#64748B] whitespace-nowrap">
+      Coming soon
+    </span>
+  );
+}
+
+function ProviderMark({ provider }: { provider: Row }) {
+  const id = String(provider.id ?? '');
+  const brand = BRANDS[id] ?? {
+    mark: String(provider.name ?? '?')
+      .slice(0, 2)
+      .toUpperCase(),
+    className: 'bg-[#F8FAFC] text-[#334155] border-slate-200/80',
+  };
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border font-display font-bold ${
+        brand.mark.length > 2 ? 'text-[10px]' : 'text-sm'
+      } ${brand.className}`}
+    >
+      {brand.mark}
+    </span>
+  );
+}
+
+function readinessSummary(provider: Row): string {
+  const isServer = provider.readiness === 'server_provider';
+  const adapterEnabled = Boolean(provider.adapterEnabled);
+  const adapterConfigured = Boolean(provider.adapterConfigured);
+  const name = String(provider.name ?? 'Provider');
+
+  if (isServer) {
+    return adapterConfigured
+      ? 'Platform-managed server key active'
+      : 'Server GEMINI_API_KEY configuration required';
+  }
+  if (adapterEnabled && adapterConfigured) {
+    if (provider.previewOAuth) {
+      return 'AI Studio Preview OAuth configured (testing mode · production approval disabled)';
+    }
+    return provider.localDevOAuth
+      ? 'Local development OAuth configured (testing mode · production approval disabled)'
+      : 'OAuth adapter configured and ready to connect';
+  }
+  if (adapterEnabled && !adapterConfigured) {
+    return `${name} adapter built — server OAuth & encryption keys required`;
+  }
+  if (provider.readiness === 'partner_setup') {
+    return 'Adapter not yet enabled · partner setup & connector required';
+  }
+  return 'Coming soon · server adapter not yet implemented';
+}
+
+export function IntegrationMarketplace({
+  orgId,
+  canManage,
+  mode = 'platform',
+  onOpenInfrastructureSettings,
+  onOpenWorkspace,
+  onChanged,
+}: {
+  orgId: string;
+  canManage: boolean;
+  mode?: 'workspace' | 'platform';
+  onOpenInfrastructureSettings?: () => void;
+  onOpenWorkspace?: (route: 'email_operations' | 'calendar') => void;
+  onChanged?: () => void;
+}) {
+  const popupWindow = useRef<Window | null>(null);
+  const [managedProvider, setManagedProvider] = useState('');
+  const [manageModalProvider, setManageModalProvider] = useState<string | null>(null);
+  const [shopifyConnectOpen, setShopifyConnectOpen] = useState(false);
+  const [shopifyDomain, setShopifyDomain] = useState('');
+  const [shopifyCustomers, setShopifyCustomers] = useState(false);
+  const [gmailMessages, setGmailMessages] = useState<
+    Array<{ id: string; from: string; subject: string; date: string }>
+  >([]);
+  const [previewing, setPreviewing] = useState(false);
+  const [resourceRows, setResourceRows] = useState<Record<string, Row[]>>({});
+  const [previewProvider, setPreviewProvider] = useState('');
+  const [data, setData] = useState<MarketplaceResponse>({ integrations: [], activity: [] });
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | ProviderStatusBucket>('all');
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const response =
+        mode === 'workspace'
+          ? await apiClient.getIntegrations()
+          : await platformApi.integrations(orgId);
+      setData({
+        integrations: response.integrations ?? [],
+        activity: response.activity ?? [],
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load integrations.');
+    } finally {
+      setLoading(false);
+    }
+  }, [mode, orgId]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    const receive = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin || event.source !== popupWindow.current) return;
+      const message = event.data;
+      if (!message || message.type !== 'expertos.integration.oauth.complete') return;
+      popupWindow.current = null;
+      if (message.success) {
+        const provider = data.integrations.find((row) => row.id === message.providerId);
+        setNotice(`${provider?.name ?? 'Provider'} connected and verified.`);
+        setError('');
+        setShopifyConnectOpen(false);
+        void load();
+        onChanged?.();
+      } else {
+        setError(
+          typeof message.error === 'string'
+            ? message.error
+            : 'Provider authorization was not completed. You can try connecting again.'
+        );
+      }
+    };
+    window.addEventListener('message', receive);
+    return () => window.removeEventListener('message', receive);
+  }, [data.integrations, load, onChanged]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (popupWindow.current && popupWindow.current.closed) {
+        popupWindow.current = null;
+        void load();
+        onChanged?.();
+      }
+    }, 500);
+    return () => window.clearInterval(timer);
+  }, [load, onChanged]);
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<'all' | ProviderStatusBucket, number> = {
+      all: data.integrations.length,
+      connected: 0,
+      available: 0,
+      configuration_required: 0,
+      coming_soon: 0,
+    };
+    for (const item of data.integrations) {
+      counts[getProviderStatusBucket(item)] += 1;
+    }
+    return counts;
+  }, [data.integrations]);
+
+  const providers = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const bucketRank: Record<ProviderStatusBucket, number> = {
+      connected: 0,
+      available: 1,
+      configuration_required: 2,
+      coming_soon: 3,
+    };
+    const filtered = data.integrations.filter((item) => {
+      if (category !== 'all' && item.category !== category) return false;
+      if (statusFilter !== 'all' && getProviderStatusBucket(item) !== statusFilter) return false;
+      if (!q) return true;
+      return `${item.name} ${item.description} ${(item.capabilities ?? []).join(' ')}`
+        .toLowerCase()
+        .includes(q);
+    });
+
+    return [...filtered].sort((a, b) => {
+      const bRank = bucketRank[getProviderStatusBucket(a)] - bucketRank[getProviderStatusBucket(b)];
+      if (bRank !== 0) return bRank;
+      const aFeatured = FEATURED_ORDER.indexOf(String(a.id) as (typeof FEATURED_ORDER)[number]);
+      const bFeatured = FEATURED_ORDER.indexOf(String(b.id) as (typeof FEATURED_ORDER)[number]);
+      const aIdx = aFeatured === -1 ? 999 : aFeatured;
+      const bIdx = bFeatured === -1 ? 999 : bFeatured;
+      if (aIdx !== bIdx) return aIdx - bIdx;
+      return String(a.name ?? '').localeCompare(String(b.name ?? ''));
+    });
+  }, [data.integrations, category, statusFilter, query]);
+
+  async function connect(provider: Row, storeDomain?: string, includeCustomers = false) {
+    if (!canManage) return;
+    if (!provider.adapterEnabled || !provider.adapterConfigured) return;
+    if (provider.id === 'shopify' && !storeDomain) {
+      setShopifyConnectOpen(true);
+      return;
+    }
+
+    const popup = window.open(
+      'about:blank',
+      'expertos-provider-install',
+      'popup,width=540,height=760'
+    );
+    if (!popup) {
+      setError('Allow pop-ups for EXPERTOS to open the provider authorization window.');
+      return;
+    }
+    popupWindow.current = popup;
+    setBusy(String(provider.id));
+    setError('');
+    setNotice('');
+    try {
+      const scopes =
+        provider.id === 'shopify'
+          ? [
+              'read_products',
+              'read_orders',
+              'read_inventory',
+              'read_locations',
+              ...(includeCustomers ? ['read_customers'] : []),
+            ]
+          : [];
+      const payload = {
+        scopes,
+        reason: 'Organization administrator requested a connection from the Integrations Center.',
+        ...(storeDomain ? { storeDomain } : {}),
+      };
+      const result =
+        mode === 'workspace'
+          ? await apiClient.requestIntegrationConnection(String(provider.id), payload)
+          : await platformApi.requestIntegrationConnection(orgId, String(provider.id), payload);
+
+      if (result.authorizationUrl) {
+        popup.location.href = String(result.authorizationUrl);
+      } else {
+        popup.close();
+        popupWindow.current = null;
+        setNotice('Provider authorization has not started.');
+      }
+    } catch (e) {
+      popup.close();
+      popupWindow.current = null;
+      setError(e instanceof Error ? e.message : 'Connection could not be started.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function verifyAccount(provider: Row) {
+    setBusy(`verify:${provider.id}`);
+    setError('');
+    setNotice('');
+    try {
+      const result =
+        mode === 'workspace'
+          ? await apiClient.verifyIntegrationAccount(String(provider.id))
+          : await platformApi.verifyIntegrationAccount(orgId, String(provider.id));
+      setNotice(
+        `Connected and verified as ${String(
+          result.account?.email ?? provider.externalAccountRef ?? 'the authorized account'
+        )}.`
+      );
+      await load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Provider connection could not be verified.');
+      await load();
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function previewResources(provider: Row) {
+    const id = String(provider.id);
+    setPreviewProvider(id);
+    setError('');
+    setNotice('');
+    try {
+      const result =
+        mode === 'workspace'
+          ? await apiClient.previewIntegrationResources(id)
+          : await platformApi.previewIntegrationResources(orgId, id);
+      setResourceRows((current) => ({ ...current, [id]: result.resources }));
+      setNotice(
+        id === 'shopify'
+          ? 'Showing authorized, read-only Shopify data for this session. EXPERTOS does not persist these records or request customer personal fields.'
+          : 'Showing authorized metadata only. EXPERTOS did not download file or event contents.'
+      );
+    } catch (e) {
+      await load();
+      setError(e instanceof Error ? e.message : 'Provider data could not be loaded.');
+    } finally {
+      setPreviewProvider('');
+    }
+  }
+
+  async function previewGmail() {
+    setPreviewing(true);
+    setError('');
+    setNotice('');
+    try {
+      const result =
+        mode === 'workspace'
+          ? await apiClient.previewGmailMessages()
+          : await platformApi.previewIntegrationMessages(orgId);
+      setGmailMessages(result.messages);
+      setNotice(
+        'Showing Gmail headers only. Message content is not accessed or stored in EXPERTOS.'
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Gmail headers could not be loaded.');
+    } finally {
+      setPreviewing(false);
+    }
+  }
+
+  async function disconnect(provider: Row) {
+    if (!canManage) return;
+    setBusy(String(provider.id));
+    setError('');
+    setNotice('');
+    try {
+      const result =
+        mode === 'workspace'
+          ? await apiClient.disconnectIntegration(String(provider.id))
+          : await platformApi.disconnectIntegration(orgId, String(provider.id));
+      setNotice(
+        result.remoteRevocationConfirmed === false
+          ? 'Shopify was disconnected from EXPERTOS and its local encrypted token was deleted. Shopify does not offer a remote token-revoke endpoint; to end Shopify-side authorization, uninstall the EXPERTOS app from this store.'
+          : Array.isArray(result.affectedProviders) && result.affectedProviders.length > 1
+            ? 'Google authorization was revoked. The same Google account was disconnected from all EXPERTOS Google services.'
+            : 'Provider authorization was revoked and local credentials removed.'
+      );
+      await load();
+      onChanged?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Disconnect could not be confirmed.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <header className="flex flex-col justify-between gap-4 border-b border-slate-200/75 pb-6 sm:flex-row sm:items-end">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
+            External Connectors &amp; OAuth Governance
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
+            Integrations Center
+          </h1>
+          <p className="mt-1 max-w-3xl text-sm text-[#64748B]">
+            Connect Google Workspace (Gmail, Drive, Calendar), Shopify, and enterprise services per
+            organization. Credentials remain encrypted server-side, and Connect actions activate
+            only when an implemented provider adapter and server OAuth credentials are configured.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenInfrastructureSettings && (
+            <button
+              type="button"
+              onClick={onOpenInfrastructureSettings}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
+            >
+              <KeyRound className="h-3.5 w-3.5 text-[#64748B]" />
+              <span>Infrastructure Status</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white px-3.5 py-2 text-xs font-semibold text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            <span>Refresh status</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Permission notice for non-admins */}
+      {!canManage && (
+        <div className="rounded-xl border border-slate-200/90 bg-[#F8FAFC] px-4 py-3 text-xs text-[#475569]">
+          <strong className="font-semibold text-[#111827]">Read-only access:</strong> Only an
+          organization Administrator can authorize or disconnect shared external integrations.
+        </div>
+      )}
+
+      {error && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50/80 px-4 py-3 text-xs font-medium text-rose-800"
+        >
+          {error}
+        </div>
+      )}
+      {notice && (
+        <div
+          role="status"
+          className="rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-4 py-3 text-xs font-medium text-emerald-900"
+        >
+          {notice}
+        </div>
+      )}
+
+      {/* Status Buckets + Search */}
+      <div className="space-y-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+          {[
+            { id: 'all' as const, label: 'All providers', count: statusCounts.all },
+            { id: 'connected' as const, label: 'Connected', count: statusCounts.connected },
+            {
+              id: 'available' as const,
+              label: 'Available to connect',
+              count: statusCounts.available,
+            },
+            {
+              id: 'configuration_required' as const,
+              label: 'Configuration required',
+              count: statusCounts.configuration_required,
+            },
+            { id: 'coming_soon' as const, label: 'Coming soon', count: statusCounts.coming_soon },
+          ].map((bucket) => {
+            const active = statusFilter === bucket.id;
+            return (
+              <button
+                key={bucket.id}
+                type="button"
+                onClick={() => setStatusFilter(bucket.id)}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-xs transition-all ${
+                  active
+                    ? 'border-[#059669]/40 bg-emerald-50/60 font-semibold text-[#047857]'
+                    : 'border-slate-200/80 bg-white font-medium text-[#475569] hover:border-slate-300 hover:text-[#111827]'
+                }`}
+              >
+                <span className="truncate">{bucket.label}</span>
+                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#111827] tabular-nums">
+                  {bucket.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <label className="flex w-full items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-[#64748B] focus-within:border-[#059669] lg:max-w-sm">
+            <Search className="h-4 w-4 shrink-0" />
+            <input
+              aria-label="Search integrations"
+              placeholder="Search providers (Google, Shopify, Slack, Xero...)"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              className="w-full bg-transparent text-xs text-[#111827] placeholder-[#94A3B8] focus:outline-none"
+            />
+          </label>
+
+          <div
+            aria-label="Integration categories"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {CATEGORIES.map(([id, name]) => {
+              const active = category === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setCategory(id)}
+                  className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-[#059669]/35 bg-emerald-50/75 text-[#047857]'
+                      : 'border-slate-200/80 bg-white text-[#64748B] hover:border-slate-300 hover:text-[#111827]'
+                  }`}
+                >
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Providers Grid */}
+      {loading ? (
+        <div className="surface-card rounded-2xl p-8 text-center text-xs text-[#64748B]">
+          Loading organization integrations…
+        </div>
+      ) : providers.length > 0 ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {providers.map((provider) => {
+            const id = String(provider.id);
+            const isServer = provider.readiness === 'server_provider';
+            const status = isServer
+              ? provider.adapterConfigured
+                ? 'server_provider'
+                : 'not_connected'
+              : String(provider.state ?? 'not_connected');
+            const ready = Boolean(provider.adapterEnabled && provider.adapterConfigured);
+            const bucket = getProviderStatusBucket(provider);
+
+            const connectDisabled =
+              !canManage || busy === id || isServer || !ready;
+
+            const connectLabel =
+              busy === id
+                ? 'Opening…'
+                : isServer
+                  ? bucket === 'connected'
+                    ? 'Platform-managed'
+                    : 'Server key required'
+                  : !provider.adapterEnabled
+                    ? 'Coming soon'
+                    : !provider.adapterConfigured
+                      ? 'Configuration required'
+                      : id === 'shopify'
+                        ? 'Connect Shopify'
+                        : 'Connect';
+
+            const connectTitle = !canManage
+              ? 'Only an organization administrator can authorize shared provider access'
+              : isServer
+                ? 'Configured via server-side GEMINI_API_KEY environment variable'
+                : !provider.adapterEnabled
+                  ? 'A verified server adapter has not been implemented for this provider yet'
+                  : !provider.adapterConfigured
+                    ? `${provider.name} OAuth client credentials, callback URI, or encryption keys are missing on the server`
+                    : `Connect ${provider.name}`;
+
+            return (
+              <article
+                key={id}
+                data-provider-id={id}
+                data-provider-status={bucket}
+                className="surface-card flex min-w-0 flex-col justify-between rounded-2xl p-5"
+              >
+                <div>
+                  {/* Card Header */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <ProviderMark provider={provider} />
+                      <div className="min-w-0">
+                        <h3 className="truncate font-display text-sm font-semibold text-[#111827]">
+                          {String(provider.name)}
+                        </h3>
+                        <span className="text-[11px] capitalize text-[#64748B]">
+                          {formatLabel(provider.category)}
+                        </span>
+                      </div>
+                    </div>
+                    <StatusBadge provider={provider} />
+                  </div>
+
+                  {/* Description */}
+                  <p className="mt-3.5 min-h-[38px] text-xs leading-relaxed text-[#475569]">
+                    {String(provider.description)}
+                  </p>
+
+                  {/* Capabilities */}
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {(provider.capabilities ?? []).map((cap: string) => (
+                      <span
+                        key={cap}
+                        className="rounded-md border border-slate-200/70 bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-medium text-[#475569]"
+                      >
+                        {cap}
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Operational Metadata */}
+                  <div className="mt-4 space-y-2 border-t border-slate-100 pt-3 text-[11px] text-[#64748B]">
+                    <div className="flex items-start gap-2">
+                      <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                      <span>{String(provider.permissionSummary)}</span>
+                    </div>
+                    <div className="flex items-start gap-2">
+                      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                      <span>
+                        {readinessSummary(provider)} · {String(provider.authorization)}
+                      </span>
+                    </div>
+                    {!isServer && (
+                      <div className="flex items-start gap-2">
+                        <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                        <span>
+                          Last successful sync: {formatDate(provider.lastSuccessfulSyncAt)}
+                          {provider.lastSync?.status
+                            ? ` · latest run: ${formatLabel(provider.lastSync.status)}`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
+                    {provider.externalAccountRef && status === 'connected' && (
+                      <div className="flex items-start gap-2 font-medium text-[#047857]">
+                        <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">
+                          Connected account: {String(provider.externalAccountRef)}
+                        </span>
+                      </div>
+                    )}
+                    {status === 'connected' && (
+                      <div className="flex items-start gap-2">
+                        <Users className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                        <span>
+                          {provider.connectedByMe
+                            ? 'Connected by you'
+                            : 'Connected by your organization admin'}
+                        </span>
+                      </div>
+                    )}
+                    {Array.isArray(provider.grantedScopes) &&
+                      provider.grantedScopes.length > 0 && (
+                        <div className="flex items-start gap-2">
+                          <LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                          <span className="break-all">
+                            Granted scopes: {provider.grantedScopes.join(', ')}
+                          </span>
+                        </div>
+                      )}
+                    {provider.lastErrorCode && (
+                      <div className="flex items-start gap-2 text-rose-700">
+                        <Activity className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          Latest sync issue: {String(provider.lastErrorCode)} at{' '}
+                          {formatDate(provider.lastErrorAt)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Setup & Permissions Details */}
+                  {Array.isArray(provider.requiredSetup) && (
+                    <details
+                      open={managedProvider === id}
+                      onToggle={(event) =>
+                        setManagedProvider(event.currentTarget.open ? id : '')
+                      }
+                      className="mt-3 rounded-xl border border-slate-200/70 bg-[#F8FAFC] p-3 text-[11px] leading-relaxed text-[#475569]"
+                    >
+                      <summary className="cursor-pointer font-semibold text-[#111827]">
+                        Setup requirements &amp; permissions
+                      </summary>
+                      <p className="mt-2">{String(provider.permissionSummary)}</p>
+                      <ul className="mt-2 list-disc space-y-1 pl-4">
+                        {provider.requiredSetup.map((item: string) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                      {typeof provider.oauthRedirectUri === 'string' && provider.oauthRedirectUri && (
+                        <p className="mt-2 break-all rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[10px] text-[#111827]">
+                          Authorized redirect URI: {provider.oauthRedirectUri}
+                        </p>
+                      )}
+                      {Array.isArray(provider.regions) && provider.regions.length > 0 && (
+                        <p className="mt-2 text-[#64748B]">{provider.regions.join(' ')}</p>
+                      )}
+                    </details>
+                  )}
+
+                  {/* Shopify Store Domain Prompt */}
+                  {id === 'shopify' && shopifyConnectOpen && status !== 'connected' && (
+                    <section className="mt-3 space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 text-xs">
+                      <label className="block font-semibold text-[#111827]">
+                        Shopify store URL
+                        <input
+                          aria-label="Shopify store URL"
+                          placeholder="your-store.myshopify.com"
+                          value={shopifyDomain}
+                          onChange={(event) => setShopifyDomain(event.target.value)}
+                          className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-normal text-[#111827] focus:border-[#059669] focus:outline-none"
+                        />
+                      </label>
+                      <p className="text-[11px] leading-relaxed text-[#475569]">
+                        EXPERTOS requests read-only access to store information, products, recent
+                        orders, and inventory. Customer access is optional and requires Shopify
+                        approval for protected customer data.
+                      </p>
+                      <label className="flex items-start gap-2 text-[11px] text-[#475569]">
+                        <input
+                          type="checkbox"
+                          checked={shopifyCustomers}
+                          onChange={(event) => setShopifyCustomers(event.target.checked)}
+                          className="mt-0.5 rounded border-slate-300 accent-[#059669]"
+                        />
+                        <span>
+                          Also request customer-record metadata (read_customers). Personal contact
+                          fields are not requested.
+                        </span>
+                      </label>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!shopifyDomain.trim() || busy === 'shopify' || !ready}
+                          onClick={() => void connect(provider, shopifyDomain, shopifyCustomers)}
+                          className="rounded-lg bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#047857] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {busy === 'shopify' ? 'Opening Shopify…' : 'Continue to Shopify'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShopifyConnectOpen(false)}
+                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC]"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                </div>
+
+                {/* Card Actions */}
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {status === 'connected' ? (
+                      <>
+                        {provider.accountVerificationEnabled && (
+                          <button
+                            type="button"
+                            disabled={busy === `verify:${id}`}
+                            onClick={() => void verifyAccount(provider)}
+                            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC] disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#059669]" />
+                            <span>
+                              {busy === `verify:${id}` ? 'Checking…' : 'Verify connection'}
+                            </span>
+                          </button>
+                        )}
+                        {canManage ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (mode === 'workspace') {
+                                  setManageModalProvider(id);
+                                } else {
+                                  setManagedProvider(managedProvider === id ? '' : id);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC]"
+                            >
+                              <Settings className="h-3.5 w-3.5 text-[#64748B]" />
+                              <span>Manage</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy === id}
+                              onClick={() => void disconnect(provider)}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                            >
+                              <Unplug className="h-3.5 w-3.5" />
+                              <span>{busy === id ? 'Revoking…' : 'Disconnect'}</span>
+                            </button>
+                          </>
+                        ) : (
+                          <span className="rounded-lg bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-[#047857]">
+                            Admin managed
+                          </span>
+                        )}
+                      </>
+                    ) : isServer ? (
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold ${
+                          bucket === 'connected'
+                            ? 'border-emerald-200 bg-emerald-50/70 text-[#047857]'
+                            : 'border-amber-200 bg-amber-50/70 text-amber-800'
+                        }`}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        <span>{connectLabel}</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={connectDisabled}
+                        title={connectTitle}
+                        onClick={() => void connect(provider)}
+                        className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          !connectDisabled
+                            ? 'bg-[#059669] text-white hover:bg-[#047857]'
+                            : 'cursor-not-allowed border border-slate-200 bg-[#F8FAFC] text-[#64748B]'
+                        }`}
+                      >
+                        <Plug className="h-3.5 w-3.5" />
+                        <span>{connectLabel}</span>
+                      </button>
+                    )}
+
+                    {id === 'gmail' && status === 'connected' && onOpenWorkspace && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkspace('email_operations')}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#047857]"
+                      >
+                        <span>Email Operations</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {id === 'google-calendar' && status === 'connected' && onOpenWorkspace && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorkspace('calendar')}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#047857]"
+                      >
+                        <span>Smart Calendar</span>
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    <a
+                      href={String(provider.docsUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#475569] hover:bg-[#F8FAFC] hover:text-[#111827]"
+                    >
+                      <span>Provider docs</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" />
+                    </a>
+                  </div>
+
+                  {/* Gmail Header Preview */}
+                  {id === 'gmail' && status === 'connected' && provider.connectedByMe && (
+                    <section className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3 text-xs">
+                      <button
+                        type="button"
+                        disabled={previewing}
+                        onClick={() => void previewGmail()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC] disabled:opacity-50"
+                      >
+                        <Activity className="h-3.5 w-3.5 text-[#059669]" />
+                        <span>
+                          {previewing ? 'Loading headers…' : 'Preview recent email headers'}
+                        </span>
+                      </button>
+                      {gmailMessages.length > 0 && (
+                        <ul className="mt-2.5 space-y-1.5 text-[11px] text-[#475569]">
+                          {gmailMessages.map((message) => (
+                            <li key={message.id} className="truncate">
+                              <strong className="text-[#111827]">
+                                {message.subject || '(no subject)'}
+                              </strong>{' '}
+                              · {message.from} · {message.date}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </section>
+                  )}
+
+                  {/* Generic Resource Preview */}
+                  {provider.resourcePreviewEnabled &&
+                    status === 'connected' &&
+                    provider.connectedByMe && (
+                      <section className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3 text-xs">
+                        <button
+                          type="button"
+                          disabled={previewProvider === id}
+                          onClick={() => void previewResources(provider)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-[#111827] hover:bg-[#F8FAFC] disabled:opacity-50"
+                        >
+                          <Activity className="h-3.5 w-3.5 text-[#059669]" />
+                          <span>
+                            {previewProvider === id
+                              ? 'Loading…'
+                              : id === 'shopify'
+                                ? 'Preview store data'
+                                : id === 'google-drive'
+                                  ? 'Preview recent files'
+                                  : 'Preview upcoming events'}
+                          </span>
+                        </button>
+                        {(resourceRows[id] ?? []).length > 0 && (
+                          <ul className="mt-2.5 space-y-1.5 text-[11px] text-[#475569]">
+                            {resourceRows[id].map((resource) => (
+                              <li key={String(resource.id)}>
+                                <strong className="text-[#111827]">
+                                  {String(resource.name ?? resource.summary ?? 'Untitled')}
+                                </strong>
+                                {resource.recordType && ` · ${String(resource.recordType)}`}
+                                {resource.domain && ` · ${String(resource.domain)}`}
+                                {resource.handle && ` · ${String(resource.handle)}`}
+                                {resource.status && ` · ${String(resource.status)}`}
+                                {resource.financialStatus &&
+                                  ` · ${String(resource.financialStatus)}`}
+                                {resource.fulfillmentStatus &&
+                                  ` · ${String(resource.fulfillmentStatus)}`}
+                                {resource.tracked !== undefined &&
+                                  ` · ${resource.tracked ? 'tracked' : 'not tracked'}`}
+                                {resource.createdAt && ` · ${String(resource.createdAt)}`}
+                                {resource.currencyCode && ` · ${String(resource.currencyCode)}`}
+                                {resource.mimeType && ` · ${String(resource.mimeType)}`}
+                                {resource.modifiedTime && ` · ${String(resource.modifiedTime)}`}
+                                {resource.start &&
+                                  typeof resource.start === 'object' &&
+                                  ` · ${String(
+                                    (resource.start as Row).dateTime ??
+                                      (resource.start as Row).date ??
+                                      ''
+                                  )}`}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </section>
+                    )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="surface-card rounded-2xl p-8 text-center text-xs text-[#64748B]">
+          No integrations match this filter.
+        </div>
+      )}
+
+      {/* Recent Activity */}
+      <section className="surface-card rounded-2xl p-5">
+        <h2 className="font-display text-sm font-semibold text-[#111827]">
+          Recent integration activity
+        </h2>
+        {data.activity.length > 0 ? (
+          <div className="mt-3 divide-y divide-slate-100">
+            {data.activity.slice(0, 12).map((row) => (
+              <div
+                key={String(row.id)}
+                className="grid grid-cols-1 gap-1.5 py-3 text-xs text-[#64748B] sm:grid-cols-12 sm:items-center sm:gap-3"
+              >
+                <span className="font-mono text-[11px] sm:col-span-3">
+                  {formatDate(row.createdAt)}
+                </span>
+                <span className="font-medium capitalize text-[#111827] sm:col-span-3">
+                  {formatLabel(row.providerId)} · {formatLabel(row.action)}
+                </span>
+                <span className="sm:col-span-5">{String(row.summary)}</span>
+                <span className="flex justify-start sm:col-span-1 sm:justify-end">
+                  <CheckCircle2 className="h-4 w-4 text-[#059669]" />
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-[#64748B]">
+            No integration activity has been recorded for this organization yet.
+          </p>
+        )}
+      </section>
+      {/* Dedicated Integration Management Modal */}
+      {mode === 'workspace' && (
+        <IntegrationManageModal
+          providerId={manageModalProvider}
+          canManage={canManage}
+          onClose={() => setManageModalProvider(null)}
+          onChanged={() => {
+            void load();
+            onChanged?.();
+          }}
+          onOpenWorkspace={onOpenWorkspace}
+        />
+      )}
+    </div>
+  );
 }

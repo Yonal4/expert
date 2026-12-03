@@ -200,7 +200,7 @@ export function CaseDetailView({
   return (
     <div className="space-y-8">
       {/* Header & Controls */}
-      <div className="border-b border-slate-200/80 pb-6">
+      <div className="border-b border-slate-200/75 pb-6">
         <button
           type="button"
           onClick={onBack}
@@ -240,7 +240,7 @@ export function CaseDetailView({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <select
               aria-label="Case status"
               value={caseRecord.status}
@@ -259,7 +259,7 @@ export function CaseDetailView({
               onClick={() => onOpenAiWorkspace(caseRecord.id)}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
             >
-              <MessageSquareText className="h-3.5 w-3.5 text-[#0F766E]" />
+              <MessageSquareText className="h-3.5 w-3.5 text-[#059669]" />
               <span>AI Expert Guidance ({messages.length})</span>
             </button>
 
@@ -269,7 +269,7 @@ export function CaseDetailView({
                 setActionType(`${industryDef.shortName} Review & Sign-Off`);
                 setEscalateOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#047857] whitespace-nowrap"
             >
               <ShieldAlert className="h-3.5 w-3.5" />
               <span>Request Human Approval</span>
@@ -335,7 +335,7 @@ export function CaseDetailView({
               Source Documents ({documents.length})
             </h2>
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]">
-              <Upload className="h-3.5 w-3.5 text-[#0F766E]" />
+              <Upload className="h-3.5 w-3.5 text-[#059669]" />
               <span>{uploading ? 'Uploading & Extracting...' : 'Upload to Case'}</span>
               <input
                 type="file"
@@ -360,7 +360,7 @@ export function CaseDetailView({
                     <button
                       type="button"
                       onClick={() => onOpenDocument(doc.id)}
-                      className="flex items-center gap-2 text-left text-sm font-medium text-[#0F766E] hover:underline"
+                      className="flex items-center gap-2 text-left text-sm font-medium text-[#059669] hover:underline"
                     >
                       <FileText className="h-4 w-4 shrink-0" />
                       <span className="truncate">{doc.fileName}</span>
@@ -399,7 +399,7 @@ export function CaseDetailView({
           ) : (
             <div className="surface-card overflow-x-auto rounded-2xl">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-xs text-[#64748B]">
+                <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] uppercase tracking-wider text-[#64748B]">
                   <tr>
                     <th className="px-4 py-2.5 font-medium">Field</th>
                     <th className="px-4 py-2.5 font-medium">Extracted Value</th>
@@ -419,7 +419,7 @@ export function CaseDetailView({
                         <button
                           type="button"
                           onClick={() => onOpenDocument(fact.sourceDocumentId)}
-                          className="text-[#0F766E] hover:underline"
+                          className="text-[#059669] hover:underline"
                         >
                           {fact.sourceDocumentName}
                         </button>{' '}
@@ -548,7 +548,7 @@ export function CaseDetailView({
             </select>
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-slate-200/80 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-slate-200/75 pt-4">
             <button
               type="button"
               onClick={() => setEscalateOpen(false)}
@@ -559,7 +559,7 @@ export function CaseDetailView({
             <button
               type="submit"
               disabled={submittingEsc}
-              className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60"
+              className="rounded-xl bg-[#059669] px-4 py-2 text-xs font-semibold text-white hover:bg-[#047857] disabled:opacity-60"
             >
               {submittingEsc ? 'Submitting...' : 'Send to Review Queue'}
             </button>

@@ -17,35 +17,35 @@ export const INDUSTRY_THEME: Record<IndustryId, IndustryTheme> = {
     id: 'trade',
     icon: Ship,
     accentHex: '#0F766E',
-    softBg: 'bg-teal-50/75',
-    softBorder: 'border-teal-200/80',
-    iconText: 'text-teal-700',
-    barBg: 'bg-teal-600',
+    softBg: 'bg-teal-50/70',
+    softBorder: 'border-teal-200/70',
+    iconText: 'text-[#0F766E]',
+    barBg: 'bg-[#0F766E]',
   },
   claims: {
     id: 'claims',
     icon: ShieldAlert,
-    accentHex: '#0369A1',
-    softBg: 'bg-sky-50/75',
-    softBorder: 'border-sky-200/80',
+    accentHex: '#0284C7',
+    softBg: 'bg-sky-50/70',
+    softBorder: 'border-sky-200/70',
     iconText: 'text-sky-700',
     barBg: 'bg-sky-600',
   },
   medical: {
     id: 'medical',
     icon: Stethoscope,
-    accentHex: '#047857',
-    softBg: 'bg-emerald-50/75',
-    softBorder: 'border-emerald-200/80',
-    iconText: 'text-emerald-700',
-    barBg: 'bg-emerald-600',
+    accentHex: '#059669',
+    softBg: 'bg-emerald-50/70',
+    softBorder: 'border-emerald-200/70',
+    iconText: 'text-[#059669]',
+    barBg: 'bg-[#059669]',
   },
   finance: {
     id: 'finance',
     icon: Calculator,
-    accentHex: '#4338CA',
-    softBg: 'bg-indigo-50/75',
-    softBorder: 'border-indigo-200/80',
+    accentHex: '#4F46E5',
+    softBg: 'bg-indigo-50/70',
+    softBorder: 'border-indigo-200/70',
     iconText: 'text-indigo-700',
     barBg: 'bg-indigo-600',
   },
@@ -53,9 +53,9 @@ export const INDUSTRY_THEME: Record<IndustryId, IndustryTheme> = {
 
 export function MetricRing({
   percentage,
-  size = 76,
-  strokeWidth = 7,
-  color = '#0F766E',
+  size = 72,
+  strokeWidth = 6,
+  color = '#059669',
   label,
 }: {
   percentage: number;
@@ -70,7 +70,10 @@ export function MetricRing({
   const offset = circumference - (clamped / 100) * circumference;
 
   return (
-    <div className="relative inline-flex items-center justify-center shrink-0" style={{ width: size, height: size }}>
+    <div
+      className="relative inline-flex items-center justify-center shrink-0"
+      style={{ width: size, height: size }}
+    >
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
         <circle
           cx={size / 2}
@@ -94,7 +97,7 @@ export function MetricRing({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-        <span className="font-mono text-sm font-semibold text-[#111827] tabular-nums">
+        <span className="font-mono text-xs font-semibold text-[#111827] tabular-nums">
           {clamped}%
         </span>
         {label && <span className="text-[10px] text-[#64748B]">{label}</span>}
@@ -106,6 +109,7 @@ export function MetricRing({
 export function HorizontalBarList({
   items,
   emptyLabel = 'No records yet',
+  onItemClick,
 }: {
   items: Array<{
     id: string;
@@ -116,6 +120,7 @@ export function HorizontalBarList({
     colorHex?: string;
   }>;
   emptyLabel?: string;
+  onItemClick?: (id: string) => void;
 }) {
   if (items.length === 0) {
     return <p className="py-6 text-center text-xs text-[#64748B]">{emptyLabel}</p>;
@@ -130,8 +135,8 @@ export function HorizontalBarList({
           typeof item.secondaryValue === 'number' && item.value > 0
             ? Math.min(widthPct, Math.round((item.secondaryValue / max) * 100))
             : 0;
-        return (
-          <div key={item.id} className="space-y-1.5">
+        const inner = (
+          <>
             <div className="flex items-center justify-between gap-3 text-xs">
               <span className="font-medium text-[#111827] truncate">{item.label}</span>
               <span className="font-mono text-[11px] text-[#64748B] tabular-nums shrink-0">
@@ -141,12 +146,12 @@ export function HorizontalBarList({
                   : ''}
               </span>
             </div>
-            <div className="relative h-2 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+            <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
               <div
                 className="h-full rounded-full transition-all duration-300"
                 style={{
                   width: `${Math.max(widthPct, item.value > 0 ? 4 : 0)}%`,
-                  backgroundColor: item.colorHex || '#0F766E',
+                  backgroundColor: item.colorHex || '#059669',
                 }}
               />
               {secPct > 0 && (
@@ -156,6 +161,25 @@ export function HorizontalBarList({
                 />
               )}
             </div>
+          </>
+        );
+
+        if (onItemClick) {
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onItemClick(item.id)}
+              className="block w-full space-y-1.5 rounded-lg p-1 -mx-1 text-left transition-colors hover:bg-[#F8FAFC]"
+            >
+              {inner}
+            </button>
+          );
+        }
+
+        return (
+          <div key={item.id} className="space-y-1.5">
+            {inner}
           </div>
         );
       })}
@@ -172,7 +196,7 @@ export function StackedProportionBar({
   if (total === 0) {
     return (
       <div className="space-y-2">
-        <div className="h-2.5 w-full rounded-full bg-[#F1F5F9]" />
+        <div className="h-2 w-full rounded-full bg-[#F1F5F9]" />
         <p className="text-xs text-[#64748B]">No case volume recorded yet.</p>
       </div>
     );
@@ -180,7 +204,7 @@ export function StackedProportionBar({
 
   return (
     <div className="space-y-3">
-      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#F1F5F9]">
         {segments.map((seg) => {
           if (seg.value <= 0) return null;
           const pct = (seg.value / total) * 100;
@@ -198,7 +222,7 @@ export function StackedProportionBar({
         {segments.map((seg) => (
           <div key={seg.label} className="flex items-center gap-1.5 text-xs text-[#64748B]">
             <span
-              className="h-2 w-2 rounded-full shrink-0"
+              className="h-2 w-2 rounded-sm shrink-0"
               style={{ backgroundColor: seg.colorHex }}
             />
             <span>{seg.label}</span>

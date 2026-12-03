@@ -30,15 +30,15 @@ export function BrandLogo({
   return (
     <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
       <div
-        className={`flex h-7 w-7 items-center justify-center rounded-lg border shadow-2xs transition-colors ${
+        className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
           inverted
-            ? 'border-teal-500/40 bg-teal-700 text-white'
-            : 'border-slate-200/90 bg-white text-teal-700'
+            ? 'border-emerald-500/40 bg-emerald-700 text-white'
+            : 'border-emerald-200/80 bg-emerald-50/70 text-[#047857]'
         }`}
       >
         <svg
-          width="16"
-          height="16"
+          width="15"
+          height="15"
           viewBox="0 0 24 24"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
@@ -50,19 +50,17 @@ export function BrandLogo({
             strokeWidth="2.3"
             strokeLinecap="round"
           />
-          <circle cx="18.5" cy="12" r="1.8" fill="#10B981" />
+          <circle cx="18.5" cy="12" r="1.9" fill="#059669" />
         </svg>
       </div>
       {!compact && (
-        <div className="flex items-baseline gap-1.5">
-          <span
-            className={`font-display text-[15px] font-bold tracking-tight ${
-              inverted ? 'text-white' : 'text-[#111827]'
-            }`}
-          >
-            EXPERTOS
-          </span>
-        </div>
+        <span
+          className={`font-display text-[15px] font-bold tracking-tight ${
+            inverted ? 'text-white' : 'text-[#111827]'
+          }`}
+        >
+          EXPERTOS
+        </span>
       )}
     </div>
   );
@@ -76,11 +74,11 @@ export function SemanticStatusBadge({
   label: string;
 }) {
   const styles: Record<typeof tone, string> = {
-    emerald: 'bg-emerald-50/80 text-emerald-800 border-emerald-200/80',
-    amber: 'bg-amber-50/80 text-amber-800 border-amber-200/80',
-    red: 'bg-rose-50/80 text-rose-800 border-rose-200/80',
-    slate: 'bg-slate-100/80 text-slate-700 border-slate-200/80',
-    navy: 'bg-teal-50/75 text-teal-800 border-teal-200/80',
+    emerald: 'bg-emerald-500/[0.08] text-emerald-800',
+    amber: 'bg-amber-500/[0.09] text-amber-800',
+    red: 'bg-rose-500/[0.08] text-rose-800',
+    slate: 'bg-slate-100 text-slate-700',
+    navy: 'bg-teal-500/[0.08] text-[#0F766E]',
   };
 
   const Icon =
@@ -94,7 +92,7 @@ export function SemanticStatusBadge({
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${styles[tone]}`}
+      className={`inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${styles[tone]}`}
     >
       <Icon className="h-3 w-3 shrink-0 opacity-85" aria-hidden="true" />
       <span>{label}</span>
@@ -181,31 +179,31 @@ export function ProvenanceMarker({
     extracted_fact: {
       icon: FileSearch,
       label: 'Extracted Fact',
-      cls: 'text-slate-700 bg-[#F1F5F9] border-slate-200/90',
+      cls: 'text-[#64748B]',
     },
     deterministic_check: {
       icon: ShieldCheck,
       label: 'Deterministic Check',
-      cls: 'text-teal-800 bg-teal-50/80 border-teal-200/80',
+      cls: 'text-[#0F766E]',
     },
     ai_suggestion: {
       icon: Sparkles,
       label: 'AI Suggestion',
-      cls: 'text-amber-800 bg-amber-50/80 border-amber-200/80',
+      cls: 'text-amber-700',
     },
     human_decision: {
       icon: UserCheck,
       label: 'Human Decision',
-      cls: 'text-emerald-800 bg-emerald-50/80 border-emerald-200/80',
+      cls: 'text-[#059669]',
     },
   }[kind];
 
   const Icon = config.icon;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${config.cls}`}
+      className={`inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap shrink-0 ${config.cls}`}
     >
-      <Icon className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
       <span>{config.label}</span>
     </span>
   );
@@ -227,7 +225,7 @@ export function EmptyState({
   onSecondaryAction?: () => void;
 }) {
   return (
-    <div className="surface-card rounded-xl p-10 text-center">
+    <div className="surface-soft rounded-2xl p-10 text-center">
       <div className="mx-auto max-w-md space-y-3">
         <h3 className="font-display text-base font-semibold text-[#111827]">{title}</h3>
         <p className="text-sm leading-relaxed text-[#64748B]">{description}</p>
@@ -237,7 +235,7 @@ export function EmptyState({
               <button
                 type="button"
                 onClick={onAction}
-                className="rounded-lg bg-[#0F766E] px-4 py-2 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] whitespace-nowrap shrink-0"
+                className="rounded-xl bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#047857] whitespace-nowrap shrink-0"
               >
                 {actionLabel}
               </button>
@@ -246,7 +244,7 @@ export function EmptyState({
               <button
                 type="button"
                 onClick={onSecondaryAction}
-                className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+                className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
               >
                 {secondaryActionLabel}
               </button>
@@ -268,17 +266,17 @@ export function ErrorBanner({
   return (
     <div
       role="alert"
-      className="flex items-start justify-between gap-3 rounded-xl border border-rose-200/90 bg-rose-50/75 px-4 py-3 text-sm text-rose-900"
+      className="flex items-start justify-between gap-3 rounded-xl border border-rose-200/90 bg-rose-50/75 px-4 py-3 text-xs text-rose-900"
     >
       <div className="flex items-start gap-2.5">
         <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-700" aria-hidden="true" />
-        <span>{message}</span>
+        <span className="leading-relaxed">{message}</span>
       </div>
       {onDismiss && (
         <button
           type="button"
           onClick={onDismiss}
-          className="rounded p-0.5 text-rose-700 transition-colors hover:bg-rose-100 hover:text-rose-950"
+          className="rounded-md p-0.5 text-rose-700 transition-colors hover:bg-rose-100 hover:text-rose-950"
           aria-label="Dismiss error"
         >
           <X className="h-4 w-4" />
@@ -290,9 +288,9 @@ export function ErrorBanner({
 
 export function LoadingBlock({ rows = 4 }: { rows?: number }) {
   return (
-    <div className="surface-card space-y-3 rounded-xl p-6">
+    <div className="surface-card space-y-3 rounded-2xl p-6">
       {Array.from({ length: rows }).map((_, i) => (
-        <div key={i} className="h-9 rounded-lg bg-[#F1F5F9]" />
+        <div key={i} className="h-9 animate-pulse rounded-xl bg-[#F1F5F9]" />
       ))}
     </div>
   );
@@ -316,7 +314,7 @@ export function Modal({
   if (!open) return null;
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[3px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/15 p-4 backdrop-blur-[4px]"
       role="dialog"
       aria-modal="true"
       onClick={(e) => {
@@ -324,9 +322,9 @@ export function Modal({
       }}
     >
       <div
-        className={`w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white shadow-xl`}
+        className={`w-full ${maxWidth} max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_48px_-12px_rgba(15,23,42,0.14)]`}
       >
-        <div className="flex items-start justify-between gap-4 border-b border-slate-200/80 px-6 py-4">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200/75 px-6 py-4">
           <div>
             <h2 className="font-display text-base font-semibold text-[#111827]">{title}</h2>
             {subtitle && <p className="mt-0.5 text-xs text-[#64748B]">{subtitle}</p>}

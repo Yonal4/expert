@@ -12,11 +12,11 @@ The implemented provider adapters are Gmail, Google Drive, Google Calendar, and 
 
 Shopify configuration and Partner Dashboard steps are in [Shopify connection setup](./SHOPIFY.md). Shopify Disconnect removes encrypted credentials locally; the merchant must uninstall the app in Shopify to revoke provider access, and the signed `app/uninstalled` webhook confirms that revocation. Shopify operations are read-only previews and are not yet persisted into cases or synchronized in the background.\n\nSlack, Microsoft Outlook, Dropbox, accounting, and logistics are catalog-only at this phase. They have no provider adapter registered, so the UI deliberately disables Connect for those cards. Do not describe those cards as connected or operational.
 
-## Platform setup for Gmail
+## Platform, Preview & local setup for Google integrations
 
-An EXPERTOS operator configures the Google OAuth client once in the hosting provider's server-side secret manager. Customers do not add client secrets to source code or browser settings. EXPERTOS keeps the marketplace Connect actions disabled until OAuth credentials are configured and the operator sets `GOOGLE_OAUTH_PRODUCTION_APPROVED=true` after required Google verification/security assessment is complete. Required values and callback setup are in [Gmail connection setup](./GMAIL.md). Never expose provider client secrets or access/refresh tokens as `VITE_*` variables.
+In **Google AI Studio Preview**, EXPERTOS automatically resolves `EXPERTOS_APP_URL` and `INTEGRATIONS_OAUTH_REDIRECT_URI` from the container's runtime `APP_URL` (e.g. `https://ais-dev-...run.app/api/v1/integrations/oauth/callback`), avoiding broken `localhost` redirects while keeping `GOOGLE_OAUTH_PRODUCTION_APPROVED=false` for Google Cloud **Testing** mode test users. For **local development** on `http://localhost:3000`, set `INTEGRATIONS_OAUTH_REDIRECT_URI=http://localhost:3000/api/v1/integrations/oauth/callback` and `EXPERTOS_APP_URL=http://localhost:3000` in `.env`.
 
-Google classifies `gmail.metadata` as a restricted scope. Follow Google's current [Gmail scope requirements](https://developers.google.com/workspace/gmail/api/auth/scopes) and [OAuth web-server flow](https://developers.google.com/identity/protocols/oauth2/web-server), including consent-screen verification and any required security assessment.
+For **production** deployments, configure secrets in your hosting provider's secret manager on a public HTTPS service (e.g., Cloud Run + PostgreSQL/Supabase) and keep `GOOGLE_OAUTH_PRODUCTION_APPROVED=false` until Google restricted-scope verification (`gmail.metadata`, `drive.metadata.readonly`) and any required independent security assessment are complete. Exact Cloud Console setup steps and Preview limitations are in [Gmail connection setup](./GMAIL.md). Never expose provider client secrets or access/refresh tokens as `VITE_*` variables.
 
 ## Why integrations were hard to find
 

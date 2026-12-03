@@ -35,8 +35,8 @@ export function AnalyticsView({
 
   return (
     <div className="space-y-8">
-      <div className="border-b border-slate-200/80 pb-6">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+      <div className="border-b border-slate-200/75 pb-6">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
           Performance &amp; Auditability
         </p>
         <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
@@ -108,12 +108,12 @@ export function AnalyticsView({
           </h2>
           <div className="surface-card overflow-x-auto rounded-2xl">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-xs text-[#64748B]">
+              <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                 <tr>
-                  <th className="px-4 py-3 font-medium">Industry Workspace</th>
-                  <th className="px-4 py-3 text-right font-medium">Cases</th>
-                  <th className="px-4 py-3 text-right font-medium">Pending Approvals</th>
-                  <th className="px-4 py-3 text-right font-medium">Flagged Discrepancies</th>
+                  <th className="px-4 py-3">Industry Workspace</th>
+                  <th className="px-4 py-3 text-right">Cases</th>
+                  <th className="px-4 py-3 text-right">Pending Approvals</th>
+                  <th className="px-4 py-3 text-right">Flagged Discrepancies</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -174,12 +174,12 @@ export function AnalyticsView({
           ) : (
             <div className="surface-card max-h-[440px] overflow-x-auto overflow-y-auto rounded-2xl">
               <table className="w-full text-left text-xs">
-                <thead className="sticky top-0 border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+                <thead className="sticky top-0 border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                   <tr>
-                    <th className="px-4 py-2.5 font-medium">Timestamp</th>
-                    <th className="px-4 py-2.5 font-medium">Actor</th>
-                    <th className="px-4 py-2.5 font-medium">Event</th>
-                    <th className="px-4 py-2.5 font-medium">Summary</th>
+                    <th className="px-4 py-2.5">Timestamp</th>
+                    <th className="px-4 py-2.5">Actor</th>
+                    <th className="px-4 py-2.5">Event</th>
+                    <th className="px-4 py-2.5">Summary</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">

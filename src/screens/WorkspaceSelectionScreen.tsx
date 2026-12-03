@@ -20,8 +20,8 @@ export function WorkspaceSelectionScreen({
 }) {
   return (
     <div className="space-y-8">
-      <div className="border-b border-slate-200/80 pb-6">
-        <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+      <div className="border-b border-slate-200/75 pb-6">
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
           Multi-Industry Architecture
         </p>
         <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
@@ -45,8 +45,13 @@ export function WorkspaceSelectionScreen({
           return (
             <div
               key={ind.id}
-              className="surface-card flex flex-col justify-between rounded-2xl p-6"
+              className="surface-card-interactive relative flex flex-col justify-between overflow-hidden rounded-2xl p-6"
             >
+              <div
+                aria-hidden="true"
+                className="absolute left-0 top-0 h-[2.5px] w-full opacity-75"
+                style={{ backgroundColor: theme.accentHex }}
+              />
               <div>
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex items-center gap-3">
@@ -69,7 +74,7 @@ export function WorkspaceSelectionScreen({
 
                   <span
                     className={`text-xs font-medium ${
-                      isEnabled ? 'text-emerald-700' : 'text-[#94A3B8]'
+                      isEnabled ? 'text-[#059669]' : 'text-[#94A3B8]'
                     }`}
                   >
                     {isEnabled ? 'Enabled' : 'Disabled'}
@@ -98,9 +103,9 @@ export function WorkspaceSelectionScreen({
                   </div>
                 </div>
 
-                <div className="mt-5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5 text-xs text-[#475569]">
+                <div className="surface-soft mt-5 rounded-xl p-3.5 text-xs text-[#475569]">
                   <div className="flex items-center gap-1.5 font-semibold text-[#111827]">
-                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
                     <span>Human Accountability Boundary</span>
                   </div>
                   <p className="mt-1 leading-relaxed">{ind.humanControlBoundary}</p>
@@ -118,7 +123,7 @@ export function WorkspaceSelectionScreen({
                 <button
                   type="button"
                   onClick={() => onEnterWorkspace(ind.id)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#047857] whitespace-nowrap"
                 >
                   <span>Enter {ind.name}</span>
                   <ArrowRight className="h-3.5 w-3.5" />

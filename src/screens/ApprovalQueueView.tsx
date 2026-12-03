@@ -61,9 +61,9 @@ export function ApprovalQueueView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-6 sm:flex-row sm:items-end">
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/75 pb-6 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
             Human Accountability
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
@@ -125,7 +125,7 @@ export function ApprovalQueueView({
                     <button
                       type="button"
                       onClick={() => onSelectCase(item.caseId)}
-                      className="font-mono font-semibold text-[#0F766E] hover:underline"
+                      className="font-mono font-semibold text-[#059669] hover:text-[#047857] hover:underline"
                     >
                       {item.caseReferenceCode}
                     </button>
@@ -191,9 +191,9 @@ export function ApprovalQueueView({
               </div>
 
               {item.status !== 'pending' ? (
-                <div className="space-y-1 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5 text-xs text-[#475569]">
+                <div className="surface-soft space-y-1 rounded-xl p-3.5 text-xs text-[#475569]">
                   <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 text-emerald-700" />
+                    <ShieldCheck className="h-4 w-4 text-[#059669]" />
                     <span className="font-semibold text-[#111827]">
                       Reviewed by {item.reviewedByName} ({item.reviewedByRole})
                     </span>
@@ -209,11 +209,11 @@ export function ApprovalQueueView({
                   )}
                 </div>
               ) : (
-                <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-3">
+                <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-100 pt-3">
                   <button
                     type="button"
                     onClick={() => onSelectCase(item.caseId)}
-                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-[#111827] hover:bg-[#F8FAFC]"
+                    className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
                   >
                     Inspect Case Evidence
                   </button>
@@ -224,7 +224,7 @@ export function ApprovalQueueView({
                         setReviewTarget(item);
                         setCorrectedResolution(item.proposedResolution);
                       }}
-                      className="rounded-xl bg-[#0F766E] px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59]"
+                      className="rounded-xl bg-[#059669] px-3.5 py-1.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857]"
                     >
                       Record Specialist Decision
                     </button>
@@ -254,7 +254,7 @@ export function ApprovalQueueView({
               onChange={(e) =>
                 setDecision(e.target.value as 'approved' | 'approved_with_edits' | 'rejected')
               }
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827]"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             >
               <option value="approved">Approve As Proposed</option>
               <option value="approved_with_edits">
@@ -277,7 +277,7 @@ export function ApprovalQueueView({
                 required
                 value={correctedResolution}
                 onChange={(e) => setCorrectedResolution(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-[#111827]"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
               />
             </div>
           )}
@@ -294,22 +294,22 @@ export function ApprovalQueueView({
               value={rationale}
               onChange={(e) => setRationale(e.target.value)}
               placeholder="Document policy basis, verified evidence, and reason for approval or rejection."
-              className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-[#111827]"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 px-3.5 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-slate-200/80 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-slate-200/75 pt-4">
             <button
               type="button"
               onClick={() => setReviewTarget(null)}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#F8FAFC]"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60"
+              className="rounded-xl bg-[#059669] px-4 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] disabled:opacity-60"
             >
               {submitting ? 'Saving...' : 'Confirm Decision'}
             </button>

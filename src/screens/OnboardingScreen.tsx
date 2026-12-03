@@ -89,9 +89,9 @@ export function OnboardingScreen({
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#111827]">
-      <header className="glass-surface sticky top-0 z-20 border-b border-slate-200/80 px-6 py-3.5">
-        <div className="mx-auto flex max-w-5xl items-center justify-between gap-8">
+    <div className="min-h-screen bg-white text-[#111827]">
+      <div className="sticky top-3 z-20 mx-4 sm:mx-6">
+        <header className="glass-header mx-auto flex max-w-5xl items-center justify-between gap-8 rounded-2xl px-5 py-3">
           <BrandLogo />
           <div className="flex items-center gap-3 text-xs text-[#64748B]">
             <span className="hidden sm:inline max-w-xs truncate">
@@ -101,7 +101,7 @@ export function OnboardingScreen({
               <button
                 type="button"
                 onClick={onCancel}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
               >
                 Back to Workspace
               </button>
@@ -109,17 +109,17 @@ export function OnboardingScreen({
             <button
               type="button"
               onClick={onSignOut}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
             >
               Sign Out
             </button>
           </div>
-        </div>
-      </header>
+        </header>
+      </div>
 
       <main className="mx-auto max-w-3xl px-6 py-12">
         <div className="mb-8">
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
             Organization Onboarding
           </p>
           <h1 className="mt-1.5 font-display text-2xl font-bold text-[#111827]">
@@ -140,7 +140,7 @@ export function OnboardingScreen({
             }}
             className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition-all whitespace-nowrap ${
               tab === 'create'
-                ? 'bg-white text-[#111827] shadow-xs'
+                ? 'bg-white text-[#111827] shadow-2xs'
                 : 'text-[#64748B] hover:text-[#111827]'
             }`}
           >
@@ -155,7 +155,7 @@ export function OnboardingScreen({
             }}
             className={`flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-xs font-semibold transition-all whitespace-nowrap ${
               tab === 'join'
-                ? 'bg-white text-[#111827] shadow-xs'
+                ? 'bg-white text-[#111827] shadow-2xs'
                 : 'text-[#64748B] hover:text-[#111827]'
             }`}
           >
@@ -184,7 +184,7 @@ export function OnboardingScreen({
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="Meridian Freight & Customs Group"
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
                 />
               </div>
 
@@ -199,7 +199,7 @@ export function OnboardingScreen({
                   value={legalCountry}
                   onChange={(e) => setLegalCountry(e.target.value)}
                   placeholder="United States"
-                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+                  className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
                 />
               </div>
             </div>
@@ -223,7 +223,7 @@ export function OnboardingScreen({
                       key={ind.id}
                       className={`rounded-xl border p-4 transition-all ${
                         selected
-                          ? 'border-[#0F766E]/60 bg-teal-50/35'
+                          ? 'border-emerald-500/50 bg-emerald-500/[0.04]'
                           : 'border-slate-200/80 bg-white'
                       }`}
                     >
@@ -236,7 +236,7 @@ export function OnboardingScreen({
                           <span
                             className={`flex h-4 w-4 items-center justify-center rounded border transition-colors ${
                               selected
-                                ? 'border-[#0F766E] bg-[#0F766E] text-white'
+                                ? 'border-[#059669] bg-[#059669] text-white'
                                 : 'border-slate-300 bg-white'
                             }`}
                           >
@@ -251,7 +251,7 @@ export function OnboardingScreen({
                             onClick={() => setPrimaryIndustry(ind.id)}
                             className={`text-xs font-medium ${
                               isPrimary
-                                ? 'text-[#0F766E] underline underline-offset-2'
+                                ? 'text-[#059669] underline underline-offset-2'
                                 : 'text-[#64748B] hover:text-[#111827]'
                             }`}
                           >
@@ -292,7 +292,7 @@ export function OnboardingScreen({
                     onClick={() => setPlan(tier.id)}
                     className={`rounded-xl border p-3.5 text-left transition-all ${
                       plan === tier.id
-                        ? 'border-[#0F766E]/60 bg-teal-50/35'
+                        ? 'border-emerald-500/50 bg-emerald-500/[0.04]'
                         : 'border-slate-200/80 hover:bg-[#F8FAFC]'
                     }`}
                   >
@@ -303,14 +303,14 @@ export function OnboardingScreen({
               </div>
             </div>
 
-            <div className="flex flex-col gap-3 border-t border-slate-200/80 pt-5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-col gap-3 border-t border-slate-200/75 pt-5 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-xs text-[#64748B]">
                 You will be provisioned as Organization Administrator.
               </p>
               <button
                 type="submit"
                 disabled={loading}
-                className="rounded-xl bg-[#0F766E] px-5 py-2.5 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] disabled:opacity-60 whitespace-nowrap"
+                className="rounded-xl bg-[#059669] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#047857] disabled:opacity-60 whitespace-nowrap"
               >
                 {loading ? 'Provisioning...' : 'Launch Organization Workspace'}
               </button>
@@ -329,7 +329,7 @@ export function OnboardingScreen({
                 value={inviteToken}
                 onChange={(e) => setInviteToken(e.target.value)}
                 placeholder="EXP-A1B2C3D4E5F6"
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 font-mono text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
               />
               <p className="mt-1.5 text-xs text-[#64748B]">
                 Ask your organization administrator to generate an invite token in Settings → Team
@@ -340,7 +340,7 @@ export function OnboardingScreen({
             <button
               type="submit"
               disabled={loading}
-              className="rounded-xl bg-[#0F766E] px-5 py-2.5 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] disabled:opacity-60"
+              className="rounded-xl bg-[#059669] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#047857] disabled:opacity-60"
             >
               {loading ? 'Joining...' : 'Join Organization'}
             </button>

@@ -139,9 +139,9 @@ export function KnowledgeCenterView({
 
   return (
     <div className="space-y-8">
-      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-6 lg:flex-row lg:items-end">
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/75 pb-6 lg:flex-row lg:items-end">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
             Policy &amp; Intelligence Specs
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-[#111827]">
@@ -161,14 +161,14 @@ export function KnowledgeCenterView({
               disabled={importingPack}
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC] whitespace-nowrap"
             >
-              <FlaskConical className="h-3.5 w-3.5 text-[#0F766E]" />
+              <FlaskConical className="h-3.5 w-3.5 text-[#059669]" />
               <span>{importingPack ? 'Loading...' : 'Load Synthetic Evaluation Pack'}</span>
             </button>
           )}
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-3.5 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] whitespace-nowrap"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>Add Knowledge Source</span>
@@ -176,7 +176,7 @@ export function KnowledgeCenterView({
         </div>
       </div>
 
-      <div className="flex items-center gap-1 rounded-xl bg-[#F1F5F9] p-1 w-fit">
+      <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#F1F5F9] p-1 w-fit max-w-full">
         <button
           type="button"
           onClick={() => setActiveTab('knowledge')}
@@ -204,7 +204,7 @@ export function KnowledgeCenterView({
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       {notice && (
-        <div className="rounded-xl border border-teal-200/80 bg-teal-50/75 px-4 py-3 text-xs text-teal-900">
+        <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-4 py-3 text-xs text-emerald-900">
           {notice}
         </div>
       )}
@@ -260,7 +260,7 @@ export function KnowledgeCenterView({
                       type="button"
                       disabled={!canRunTests || runningTests}
                       onClick={handleRunSuite}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#0F766E] px-3.5 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60 whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#059669] px-3.5 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] disabled:opacity-60 whitespace-nowrap"
                     >
                       <Play className="h-3.5 w-3.5" />
                       <span>{runningTests ? 'Running Live Suite...' : 'Run Live Gemini Suite'}</span>
@@ -275,15 +275,15 @@ export function KnowledgeCenterView({
                 )}
 
                 {testSummary && (
-                  <div className="space-y-4 border-t border-slate-200/80 pt-4">
+                  <div className="space-y-4 border-t border-slate-200/75 pt-4">
                     <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                      <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+                      <div className="surface-soft rounded-xl p-3">
                         <span className="block text-[11px] text-[#64748B]">Executed At</span>
                         <span className="font-mono text-xs font-semibold text-[#111827]">
                           {new Date(testSummary.executedAt).toLocaleTimeString()}
                         </span>
                       </div>
-                      <div className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3">
+                      <div className="surface-soft rounded-xl p-3">
                         <span className="block text-[11px] text-[#64748B]">Total Cases</span>
                         <span className="font-mono text-base font-bold text-[#111827] tabular-nums">
                           {testSummary.totalCases}
@@ -303,17 +303,17 @@ export function KnowledgeCenterView({
                       </div>
                     </div>
 
-                    <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+                    <div className="overflow-x-auto rounded-xl border border-slate-200/75">
                       <table className="w-full text-left text-xs">
-                        <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+                        <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                           <tr>
-                            <th className="px-3 py-2.5 font-medium">ID</th>
-                            <th className="px-3 py-2.5 font-medium">Industry</th>
-                            <th className="px-3 py-2.5 font-medium">Category</th>
-                            <th className="px-3 py-2.5 font-medium">Scenario</th>
-                            <th className="px-3 py-2.5 font-medium">Result</th>
-                            <th className="px-3 py-2.5 font-medium">Latency</th>
-                            <th className="px-3 py-2.5 font-medium">Details / Failures</th>
+                            <th className="px-3 py-2.5">ID</th>
+                            <th className="px-3 py-2.5">Industry</th>
+                            <th className="px-3 py-2.5">Category</th>
+                            <th className="px-3 py-2.5">Scenario</th>
+                            <th className="px-3 py-2.5">Result</th>
+                            <th className="px-3 py-2.5">Latency</th>
+                            <th className="px-3 py-2.5">Details / Failures</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100 bg-white">
@@ -353,19 +353,19 @@ export function KnowledgeCenterView({
                 )}
 
                 {!testSummary && (
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80">
+                  <div className="overflow-x-auto rounded-xl border border-slate-200/75">
                     <table className="w-full text-left text-xs">
-                      <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+                      <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                         <tr>
-                          <th className="px-3 py-2.5 font-medium">Case ID</th>
-                          <th className="px-3 py-2.5 font-medium">Industry</th>
-                          <th className="px-3 py-2.5 font-medium">Test Category</th>
-                          <th className="px-3 py-2.5 font-medium">Synthetic Scenario</th>
+                          <th className="px-3 py-2.5">Case ID</th>
+                          <th className="px-3 py-2.5">Industry</th>
+                          <th className="px-3 py-2.5">Test Category</th>
+                          <th className="px-3 py-2.5">Synthetic Scenario</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100 bg-white">
                         {spec.testCatalog.map((t) => (
-                          <tr key={t.id}>
+                          <tr key={t.id} className="hover:bg-[#F8FAFC]">
                             <td className="px-3 py-2.5 font-mono font-semibold text-[#111827]">
                               {t.id}
                             </td>
@@ -392,7 +392,7 @@ export function KnowledgeCenterView({
                     <div key={cfg.industry} className="surface-card space-y-3 rounded-2xl p-5">
                       <div className="flex items-start justify-between gap-2">
                         <div>
-                          <span className="font-mono text-[11px] font-semibold uppercase text-[#0F766E]">
+                          <span className="font-mono text-[11px] font-semibold uppercase text-[#059669]">
                             {cfg.industry}
                           </span>
                           <h3 className="font-display text-sm font-semibold text-[#111827]">
@@ -525,7 +525,7 @@ export function KnowledgeCenterView({
                           <button
                             type="button"
                             onClick={() => handleStatusChange(art.id, 'approved')}
-                            className="font-medium text-[#0F766E] hover:underline"
+                            className="font-medium text-[#059669] hover:text-[#047857] hover:underline"
                           >
                             Approve for AI Retrieval
                           </button>
@@ -548,7 +548,7 @@ export function KnowledgeCenterView({
           )}
 
           {/* Regression Evaluation Cases */}
-          <section className="space-y-3 border-t border-slate-200/80 pt-6">
+          <section className="space-y-3 border-t border-slate-200/75 pt-6">
             <h2 className="font-display text-base font-semibold text-[#111827]">
               Continuous Improvement Evaluation Cases ({evaluations.length})
             </h2>
@@ -564,14 +564,12 @@ export function KnowledgeCenterView({
             ) : (
               <div className="surface-card overflow-x-auto rounded-2xl">
                 <table className="w-full text-left text-xs">
-                  <thead className="border-b border-slate-200/80 bg-[#F8FAFC] text-[#64748B]">
+                  <thead className="border-b border-slate-200/75 bg-[#F8FAFC] text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
                     <tr>
-                      <th className="px-4 py-2.5 font-medium">Scenario</th>
-                      <th className="px-4 py-2.5 font-medium">Industry</th>
-                      <th className="px-4 py-2.5 font-medium">
-                        Human Correction / Expected Outcome
-                      </th>
-                      <th className="px-4 py-2.5 font-medium">Reviewer Rationale</th>
+                      <th className="px-4 py-2.5">Scenario</th>
+                      <th className="px-4 py-2.5">Industry</th>
+                      <th className="px-4 py-2.5">Human Correction / Expected Outcome</th>
+                      <th className="px-4 py-2.5">Reviewer Rationale</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
@@ -693,18 +691,18 @@ export function KnowledgeCenterView({
             />
           </div>
 
-          <div className="flex justify-end gap-2.5 border-t border-slate-200/80 pt-4">
+          <div className="flex justify-end gap-2.5 border-t border-slate-200/75 pt-4">
             <button
               type="button"
               onClick={() => setCreateOpen(false)}
-              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#F8FAFC]"
+              className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={saving}
-              className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60"
+              className="rounded-xl bg-[#059669] px-4 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] disabled:opacity-60"
             >
               {saving ? 'Saving...' : canApprove ? 'Save & Approve' : 'Save Draft'}
             </button>

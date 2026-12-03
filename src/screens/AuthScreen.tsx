@@ -37,14 +37,14 @@ export function AuthScreen({
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-[#111827] lg:grid lg:grid-cols-12">
-      {/* Left White Architectural Context Column */}
-      <div className="relative border-b border-slate-200/80 bg-white px-8 py-10 lg:col-span-5 lg:flex lg:flex-col lg:justify-between lg:border-b-0 lg:border-r lg:px-12 lg:py-14">
+    <div className="min-h-screen bg-white text-[#111827] lg:grid lg:grid-cols-12">
+      {/* Left Architectural Context Column */}
+      <div className="relative border-b border-slate-200/75 bg-[#F8FAFC] px-8 py-10 lg:col-span-5 lg:flex lg:flex-col lg:justify-between lg:border-b-0 lg:border-r lg:px-12 lg:py-14">
         <div>
           <BrandLogo />
 
           <div className="mt-12 max-w-md">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0F766E]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#059669]">
               AI Expert Workforce Platform
             </p>
             <h1 className="mt-3 font-display text-3xl font-bold tracking-tight text-[#111827] text-balance">
@@ -58,7 +58,7 @@ export function AuthScreen({
           </div>
 
           <div className="mt-10 border-t border-slate-200/80 pt-8">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#64748B]">
               Four specialized industry workspaces
             </p>
             <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -68,7 +68,7 @@ export function AuthScreen({
                 return (
                   <div
                     key={ind.id}
-                    className="rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-3.5 transition-colors hover:bg-white"
+                    className="rounded-xl border border-slate-200/80 bg-white p-3.5 transition-colors hover:border-slate-300"
                   >
                     <div className="flex items-center justify-between">
                       <span
@@ -91,18 +91,18 @@ export function AuthScreen({
 
         <div className="mt-10 space-y-2.5 border-t border-slate-200/80 pt-6 text-xs text-[#64748B]">
           <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
             <span>Regulated decisions remain under authorized human approval.</span>
           </div>
           <div className="flex items-center gap-2.5">
-            <Lock className="h-4 w-4 shrink-0 text-[#0F766E]" aria-hidden="true" />
+            <Lock className="h-4 w-4 shrink-0 text-[#059669]" aria-hidden="true" />
             <span>Tenant-isolated workspaces · No cross-customer training by default.</span>
           </div>
         </div>
       </div>
 
       {/* Right Authentication Form Column */}
-      <div className="flex items-center justify-center px-6 py-12 lg:col-span-7 lg:px-16">
+      <div className="flex items-center justify-center bg-white px-6 py-12 lg:col-span-7 lg:px-16">
         <div className="surface-card w-full max-w-md rounded-2xl p-8">
           <div className="flex items-center gap-1 rounded-xl bg-[#F1F5F9] p-1">
             <button
@@ -113,7 +113,7 @@ export function AuthScreen({
               }}
               className={`flex-1 rounded-lg py-2 text-xs font-semibold transition-all whitespace-nowrap ${
                 mode === 'login'
-                  ? 'bg-white text-[#111827] shadow-xs'
+                  ? 'bg-white text-[#111827] shadow-2xs'
                   : 'text-[#64748B] hover:text-[#111827]'
               }`}
             >
@@ -127,7 +127,7 @@ export function AuthScreen({
               }}
               className={`flex-1 rounded-lg py-2 text-xs font-semibold transition-all whitespace-nowrap ${
                 mode === 'register'
-                  ? 'bg-white text-[#111827] shadow-xs'
+                  ? 'bg-white text-[#111827] shadow-2xs'
                   : 'text-[#64748B] hover:text-[#111827]'
               }`}
             >
@@ -166,7 +166,7 @@ export function AuthScreen({
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Jordan Alvarez"
-                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#0F766E] focus:outline-none"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#059669] focus:outline-none"
                   />
                 </div>
                 <div>
@@ -179,7 +179,7 @@ export function AuthScreen({
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
                     placeholder="Trade Operations Lead"
-                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#0F766E] focus:outline-none"
+                    className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#059669] focus:outline-none"
                   />
                 </div>
               </>
@@ -196,7 +196,7 @@ export function AuthScreen({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="name@company.com"
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#0F766E] focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#059669] focus:outline-none"
               />
             </div>
 
@@ -215,14 +215,14 @@ export function AuthScreen({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#0F766E] focus:outline-none"
+                className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-[#111827] placeholder-[#94A3B8] transition-colors focus:border-[#059669] focus:outline-none"
               />
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#0F766E] px-4 py-2.5 text-sm font-medium text-white shadow-2xs transition-colors hover:bg-[#115E59] disabled:opacity-60"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-[#059669] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#047857] disabled:opacity-60"
             >
               <span>
                 {loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Account'}
@@ -231,13 +231,13 @@ export function AuthScreen({
             </button>
           </form>
 
-          <div className="mt-6 space-y-2 border-t border-slate-200/80 pt-5 text-xs text-[#64748B]">
+          <div className="mt-6 space-y-2 border-t border-slate-200/75 pt-5 text-xs text-[#64748B]">
             <div className="flex items-center gap-2">
-              <Check className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" aria-hidden="true" />
+              <Check className="h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span>Passwords hashed server-side using scrypt</span>
             </div>
             <div className="flex items-center gap-2">
-              <Check className="h-3.5 w-3.5 shrink-0 text-[#0F766E]" aria-hidden="true" />
+              <Check className="h-3.5 w-3.5 shrink-0 text-[#059669]" aria-hidden="true" />
               <span>New organizations start cleanly with zero synthetic customer records</span>
             </div>
           </div>

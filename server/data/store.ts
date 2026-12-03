@@ -5,10 +5,14 @@ import { ENV_CONFIG } from '../config/env';
 import type {
   AiConversationMessage,
   AuditEvent,
+  AutomationWorkflowRunRecord,
+  CalendarCaseLinkRecord,
   CaseRecord,
   DocumentRecord,
+  EmailDraftRecord,
   EvaluationCase,
   HumanApprovalItem,
+  IntegrationSettingsRecord,
   KnowledgeArticle,
   Membership,
   Organization,
@@ -19,6 +23,55 @@ import type {
 
 export interface StoredUserRecord extends User {
   passwordHash: string;
+}
+
+export interface IntegrationConnectionRecord {
+  id: string;
+  orgId: string;
+  providerId: string;
+  status: 'connected' | 'reauthorization_required' | 'degraded' | 'revoked';
+  grantedScopes: string[];
+  connectedByUserId: string;
+  connectedAt: string;
+  externalAccountRef: string | null;
+  lastSyncAt: string | null;
+  lastSuccessfulSyncAt: string | null;
+  lastErrorCode: string | null;
+  lastErrorAt: string | null;
+  updatedAt: string;
+}
+
+export interface IntegrationCredentialRecord {
+  id: string;
+  orgId: string;
+  connectionId: string;
+  providerId: string;
+  encryptedAccessToken: string;
+  encryptedRefreshToken: string | null;
+  tokenExpiresAt: string | null;
+  rotatedAt: string;
+}
+
+export interface IntegrationOAuthStateRecord {
+  nonce: string;
+  orgId: string;
+  userId: string;
+  providerId: string;
+  expiresAt: string;
+  consumedAt: string | null;
+}
+
+export interface IntegrationActivityRecord {
+  id: string;
+  orgId: string;
+  connectionId: string | null;
+  providerId: string;
+  actorUserId: string | null;
+  action: string;
+  outcome: 'success' | 'error';
+  summary: string;
+  metadata?: Record<string, unknown>;
+  createdAt: string;
 }
 
 interface DatabaseSchema {
@@ -34,6 +87,14 @@ interface DatabaseSchema {
   knowledgeArticles: KnowledgeArticle[];
   evaluationCases: EvaluationCase[];
   auditEvents: AuditEvent[];
+  integrationConnections: IntegrationConnectionRecord[];
+  integrationCredentials: IntegrationCredentialRecord[];
+  integrationOAuthStates: IntegrationOAuthStateRecord[];
+  integrationActivityLogs: IntegrationActivityRecord[];
+  integrationSettings: IntegrationSettingsRecord[];
+  emailDrafts: EmailDraftRecord[];
+  calendarCaseLinks: CalendarCaseLinkRecord[];
+  automationWorkflowRuns: AutomationWorkflowRunRecord[];
 }
 
 const DB_FILE_PATH = path.join(ENV_CONFIG.dataDir, 'expertos-db.json');
@@ -61,6 +122,14 @@ function emptyDatabase(): DatabaseSchema {
     knowledgeArticles: [],
     evaluationCases: [],
     auditEvents: [],
+    integrationConnections: [],
+    integrationCredentials: [],
+    integrationOAuthStates: [],
+    integrationActivityLogs: [],
+    integrationSettings: [],
+    emailDrafts: [],
+    calendarCaseLinks: [],
+    automationWorkflowRuns: [],
   };
 }
 

@@ -83,7 +83,7 @@ export function NewCaseModal({
               id="case-industry"
               value={industry}
               onChange={(e) => handleIndustryChange(e.target.value as IndustryId)}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             >
               {INDUSTRY_LIST.map((ind) => (
                 <option key={ind.id} value={ind.id}>
@@ -101,7 +101,7 @@ export function NewCaseModal({
               id="case-workflow"
               value={workflowType}
               onChange={(e) => setWorkflowType(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             >
               {INDUSTRY_DEFINITIONS[industry].workflows.map((wf) => (
                 <option key={wf} value={wf}>
@@ -123,7 +123,7 @@ export function NewCaseModal({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="e.g., Container MSKU-4821 PO vs Commercial Invoice Review"
-            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
           />
         </div>
 
@@ -138,7 +138,7 @@ export function NewCaseModal({
               value={counterpartyName}
               onChange={(e) => setCounterpartyName(e.target.value)}
               placeholder="Supplier, Insured, Payer, or Client"
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
             />
           </div>
 
@@ -152,7 +152,7 @@ export function NewCaseModal({
               value={jurisdiction}
               onChange={(e) => setJurisdiction(e.target.value)}
               placeholder="United States / EU / SG"
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
             />
           </div>
         </div>
@@ -166,7 +166,7 @@ export function NewCaseModal({
               id="case-priority"
               value={priority}
               onChange={(e) => setPriority(e.target.value as PriorityLevel)}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             >
               <option value="low">Low</option>
               <option value="medium">Standard</option>
@@ -184,7 +184,7 @@ export function NewCaseModal({
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             />
           </div>
 
@@ -196,7 +196,7 @@ export function NewCaseModal({
               id="case-assignee"
               value={assignedUserId}
               onChange={(e) => setAssignedUserId(e.target.value)}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#0F766E] focus:outline-none"
+              className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm text-[#111827] focus:border-[#059669] focus:outline-none"
             >
               <option value="">Assign to me</option>
               {members.map((m) => (
@@ -218,22 +218,22 @@ export function NewCaseModal({
             value={summary}
             onChange={(e) => setSummary(e.target.value)}
             placeholder="Describe key references, shipment deadlines, claim details, or accounting period."
-            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#0F766E] focus:outline-none"
+            className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-[#111827] placeholder-[#94A3B8] focus:border-[#059669] focus:outline-none"
           />
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 border-t border-slate-200/80 pt-4">
+        <div className="flex items-center justify-end gap-2.5 border-t border-slate-200/75 pt-4">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] hover:bg-[#F8FAFC]"
+            className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-[#111827] transition-colors hover:bg-[#F8FAFC]"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="rounded-xl bg-[#0F766E] px-4 py-2 text-xs font-medium text-white shadow-2xs hover:bg-[#115E59] disabled:opacity-60"
+            className="rounded-xl bg-[#059669] px-4 py-2 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-[#047857] disabled:opacity-60"
           >
             {saving ? 'Creating...' : 'Create Case'}
           </button>

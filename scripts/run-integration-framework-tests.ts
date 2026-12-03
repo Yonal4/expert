@@ -86,4 +86,58 @@ const events=await calendarAdapter.listResources(calendarTokens);assert.equal(ev
 const calendarSync=await calendarAdapter.sync({organizationId:'00000000-0000-4000-8000-000000000001',connectionId:'00000000-0000-4000-8000-000000000003',tokens:calendarTokens});
 assert.equal(calendarSync.records[0].recordType,'calendar_event');
 
+const localDevEnv={NODE_ENV:'development',GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret',GOOGLE_OAUTH_PRODUCTION_APPROVED:'false',INTEGRATIONS_OAUTH_REDIRECT_URI:'http://localhost:3000/api/v1/integrations/oauth/callback',EXPERTOS_APP_URL:'http://localhost:3000',INTEGRATION_OAUTH_STATE_SECRET:'synthetic-oauth-state-secret-at-least-32',INTEGRATION_CREDENTIALS_KEY:Buffer.alloc(32,9).toString('base64')};
+assert.equal(new GoogleGmailAdapter(gmailFetcher,localDevEnv).isConfigured(),true);
+assert.equal(new GoogleWorkspaceAdapter('google-drive',gmailFetcher,localDevEnv).isConfigured(),true);
+assert.equal(new GoogleWorkspaceAdapter('google-calendar',gmailFetcher,localDevEnv).isConfigured(),true);
+const localAuthUrl=new URL(new GoogleGmailAdapter(gmailFetcher,localDevEnv).buildAuthorizationUrl({state:'synthetic-local-state',redirectUri:'http://localhost:3000/api/v1/integrations/oauth/callback/gmail',scopes:[...gmailScopes],codeVerifier:'synthetic-verifier',forceConsent:true}));
+assert.equal(localAuthUrl.searchParams.get('redirect_uri'),'http://localhost:3000/api/v1/integrations/oauth/callback/gmail');
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{...localDevEnv,NODE_ENV:'production'}).isConfigured(),false);
+assert.throws(()=>new GoogleGmailAdapter(gmailFetcher,{...localDevEnv,NODE_ENV:'production'}).buildAuthorizationUrl({state:'s',redirectUri:'http://localhost:3000/api/v1/integrations/oauth/callback/gmail',scopes:[...gmailScopes]}));
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{...localDevEnv,INTEGRATIONS_OAUTH_REDIRECT_URI:'https://app.example.test/api/v1/integrations/oauth/callback',EXPERTOS_APP_URL:'https://app.example.test'}).isConfigured(),false);
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{...localDevEnv,EXPERTOS_APP_URL:'https://app.example.test'}).isConfigured(),false);
+
+const previewUrl='https://ais-dev-demo-123.asia-east1.run.app';
+const previewEnv={NODE_ENV:'development',APP_URL:previewUrl,GOOGLE_OAUTH_CLIENT_ID:'synthetic-client',GOOGLE_OAUTH_CLIENT_SECRET:'synthetic-secret',GOOGLE_OAUTH_PRODUCTION_APPROVED:'false',INTEGRATION_OAUTH_STATE_SECRET:'synthetic-oauth-state-secret-at-least-32',INTEGRATION_CREDENTIALS_KEY:Buffer.alloc(32,9).toString('base64')};
+assert.equal(new GoogleGmailAdapter(gmailFetcher,previewEnv).isConfigured(),true);
+assert.equal(new GoogleWorkspaceAdapter('google-drive',gmailFetcher,previewEnv).isConfigured(),true);
+assert.equal(new GoogleWorkspaceAdapter('google-calendar',gmailFetcher,previewEnv).isConfigured(),true);
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{...previewEnv,EXPERTOS_APP_URL:'http://localhost:3000',INTEGRATIONS_OAUTH_REDIRECT_URI:'http://localhost:3000/api/v1/integrations/oauth/callback'}).isConfigured(),true);
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{...previewEnv,NODE_ENV:'production'}).isConfigured(),false);
+assert.equal(new GoogleGmailAdapter(gmailFetcher,{...previewEnv,APP_URL:'https://public-custom-host.run.app'}).isConfigured(),false);
+
+const canonicalGmailFetcher:typeof fetch=async(input,init={})=>{
+ if(String(input)==='https://oauth2.googleapis.com/token'){
+  return new Response(JSON.stringify({access_token:'canon-access',refresh_token:'canon-refresh',expires_in:3600,scope:'openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.metadata'}),{status:200});
+ }
+ return gmailFetcher(input,init);
+};
+const canonicalGmail=new GoogleGmailAdapter(canonicalGmailFetcher,previewEnv);
+const canonicalTokens=await canonicalGmail.exchangeCode({code:'synthetic-code',redirectUri:`${previewUrl}/api/v1/integrations/oauth/callback/gmail`,requestedScopes:[...gmailScopes]});
+assert.equal(canonicalTokens.scopes.includes('email'),true);
+assert.equal(canonicalTokens.scopes.includes('https://www.googleapis.com/auth/gmail.metadata'),true);
+
+const canonicalDrive=new GoogleWorkspaceAdapter('google-drive',googleWorkspaceFetcher(['openid','https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/drive.metadata.readonly']),previewEnv);
+const canonicalDriveTokens=await canonicalDrive.exchangeCode({code:'synthetic-code',redirectUri:`${previewUrl}/api/v1/integrations/oauth/callback/google-drive`,requestedScopes:[...canonicalDrive.requiredScopes]});
+assert.equal(canonicalDriveTokens.scopes.includes('email'),true);
+
+const partialGmail=new GoogleGmailAdapter(async(input)=>{
+ if(String(input)==='https://oauth2.googleapis.com/token'){
+  return new Response(JSON.stringify({access_token:'partial-access',refresh_token:'partial-refresh',expires_in:3600,scope:'openid https://www.googleapis.com/auth/userinfo.email'}),{status:200});
+ }
+ return new Response('{}',{status:404});
+},previewEnv);
+await assert.rejects(()=>partialGmail.exchangeCode({code:'synthetic-code',redirectUri:`${previewUrl}/api/v1/integrations/oauth/callback/gmail`,requestedScopes:[...gmailScopes]}),/required Gmail permissions/);
+
+const failedTokenGmail=new GoogleGmailAdapter(async(input)=>{
+ if(String(input)==='https://oauth2.googleapis.com/token'){
+  return new Response(JSON.stringify({error:'redirect_uri_mismatch',error_description:'Bad redirect URI'}),{status:400});
+ }
+ return new Response('{}',{status:404});
+},previewEnv);
+await assert.rejects(
+ ()=>failedTokenGmail.exchangeCode({code:'synthetic-code',redirectUri:`${previewUrl}/api/v1/integrations/oauth/callback/gmail`,requestedScopes:[...gmailScopes]}),
+ (err:unknown)=>typeof err==='object'&&err!==null&&(err as {oauthError?:string}).oauthError==='redirect_uri_mismatch'
+);
+
 console.log('Integration framework and Google Workspace synthetic tests passed.');
